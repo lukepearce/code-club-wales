@@ -102,6 +102,8 @@ _Avoid_: Approval, sign-up approval, activation.
 
 ## Interim auth gate (shipped ahead of the full v1)
 
+> **Status (`feat/v1-accounts`):** sunset executed in this branch — `apps/web` is now a plain static marketing site. `middleware.js`, `lib/`, `api/`, `login.html`, the `.env.example`, and the Better Auth / Neon / Resend deps are all gone; lesson links now point at `my.codeclub.wales`. The gate only disappears from **production** once this branch merges **and** `my.codeclub.wales` (SPA) + `api.codeclub.wales` (Hono) are live — until both are up the lesson links would 404, so mind the deployment ordering.
+
 Shipped on the **current static Vercel site**, before the monorepo/Hono/Railway build above exists, to stop the open AI endpoint (`/api/grill`) from being abused. It is a deliberate, minimal subset of the v1 auth model — not a competing design.
 
 - **Closed access, not open signup.** Unlike the v1 plan ("self-signup is open"), this gate is an **email allow-list**: only addresses in the `ALLOWED_EMAILS` env var can sign in *at all*. Rationale — protecting paid AI usage for a 3-kid club is the immediate need; open signup is deferred to the real v1. When v1 lands, the allow-list either drops away (back to open signup) or becomes the v2 "Organiser-provisioned accounts" mechanism.
