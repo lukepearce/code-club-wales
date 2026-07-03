@@ -6,6 +6,7 @@ import { type Auth, CLIENT_IP_HEADER } from './auth';
 import type { Database } from './db/client';
 import type { CompleteGoogleJoinInput, CompleteGoogleJoinResult } from './google';
 import type { JoinInput, JoinResult } from './join';
+import { createLessonProgressApp } from './lesson-progress';
 import { createOrganiserApp } from './organiser';
 import type { ResetInput, ResetResult } from './reset';
 
@@ -91,7 +92,8 @@ export function createApp(config: AppConfig) {
       origin: config.trustedOrigins,
       credentials: true,
       allowHeaders: ['Content-Type', 'Authorization'],
-      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      // PUT is added for the lesson-progress full-payload-replace save.
+      allowMethods: ['GET', 'POST', 'PUT', 'OPTIONS'],
     }),
   );
 
@@ -300,6 +302,12 @@ export function createApp(config: AppConfig) {
   // route is gated by the Organiser check inside createOrganiserApp (403 for
   // non-Organisers).
   app.route('/api/organiser', createOrganiserApp({ auth: config.auth, db: config.db }));
+
+  // Lesson-progress surface: the signed-in member's per-lesson save/load +
+  // one-shot legacy-localStorage migration. Session-gated inside the sub-app (a
+  // session only exists for an admitted member, so that IS the gate). Uses auth +
+  // db already in the config, so nothing new is threaded through AppConfig.
+  app.route('/api/lesson-progress', createLessonProgressApp({ auth: config.auth, db: config.db }));
 
   // Better Auth owns sign-in / sign-out / get-session / Google callback / etc.
   // It reads the client IP (rate-limit buckets, session ip records) from the

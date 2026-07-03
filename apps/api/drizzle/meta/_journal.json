@@ -8,6 +8,13 @@
       "when": 1782855368633,
       "tag": "0000_illegal_gargoyle",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1783111470148,
+      "tag": "0001_wise_exiles",
+      "breakpoints": true
     }
   ]
 }
