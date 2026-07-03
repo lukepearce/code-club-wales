@@ -83,36 +83,59 @@ export async function saveLessonProgress(input: SaveLessonInput): Promise<Lesson
 }
 
 // ---------------------------------------------------------------------------
-// localStorage migration — import a legacy phase-0 snapshot exactly once.
+// localStorage migration — import a legacy lesson snapshot exactly once.
 //
 // Contract (CONTEXT.md): if the legacy key exists AND its migration flag is
 // absent, POST it to /migrate; on success set the flag (a plain timestamp
 // string, one flag per lesson, NOT per-user). NEVER delete the legacy key —
-// it is kept as a safety net.
+// it is kept as a safety net. Both lessons that used localStorage (the
+// question-card deck and the grill-me session) migrate the same way, so the
+// mechanism lives in one generic helper below and each lesson supplies its keys.
 // ---------------------------------------------------------------------------
 
-const PHASE0_LEGACY_KEY = 'codeclub-phase0-cards-solo';
-const PHASE0_MIGRATED_FLAG = 'codeclub-phase0-cards-migrated';
+interface LegacyMigration {
+  /** The old localStorage key holding the snapshot. */
+  legacyKey: string;
+  /** The one-per-lesson (not per-user) flag set after a successful migrate. */
+  migratedFlag: string;
+  /** The lesson this snapshot belongs to. */
+  lessonId: string;
+  lessonType: string;
+}
 
-// In-session guard so the dashboard and the lessons index (which both fire the
-// migration on load) never race a double POST. The persisted flag guards across
+const PHASE0_MIGRATION: LegacyMigration = {
+  legacyKey: 'codeclub-phase0-cards-solo',
+  migratedFlag: 'codeclub-phase0-cards-migrated',
+  lessonId: LESSON_IDS.questionCards,
+  lessonType: LESSON_TYPES.questionCards,
+};
+
+const PHASE1_MIGRATION: LegacyMigration = {
+  legacyKey: 'codeclub-phase1-grill-solo',
+  migratedFlag: 'codeclub-phase1-grill-migrated',
+  lessonId: LESSON_IDS.grillMe,
+  lessonType: LESSON_TYPES.grillMe,
+};
+
+// In-session guard (keyed by legacy key) so the several places that fire a
+// migration on load never race a double POST. The persisted flag guards across
 // sessions; this guards within one.
-let phase0MigrationInFlight = false;
+const migrationInFlight: Record<string, boolean> = {};
 
 /**
- * Fire the phase-0 localStorage migration once. No-op (returns false) when the
- * flag is already set, when there is no legacy snapshot, or on any failure
- * (leaving the flag unset so a later load retries). Returns true only when the
- * server actually inserted a new row, so the caller can refresh the list.
+ * Fire a legacy localStorage migration once. No-op (returns false) when the flag
+ * is already set, when there is no legacy snapshot, or on any failure (leaving
+ * the flag unset so a later load retries). Returns true only when the server
+ * actually inserted a new row, so the caller can refresh the list.
  */
-export async function migratePhase0FromLocalStorage(): Promise<boolean> {
-  if (phase0MigrationInFlight) return false;
+async function migrateLegacyLesson(m: LegacyMigration): Promise<boolean> {
+  if (migrationInFlight[m.legacyKey]) return false;
   if (typeof window === 'undefined') return false;
 
   let raw: string | null;
   try {
-    if (window.localStorage.getItem(PHASE0_MIGRATED_FLAG)) return false;
-    raw = window.localStorage.getItem(PHASE0_LEGACY_KEY);
+    if (window.localStorage.getItem(m.migratedFlag)) return false;
+    raw = window.localStorage.getItem(m.legacyKey);
   } catch {
     // Storage blocked (private mode etc.) — nothing to migrate.
     return false;
@@ -130,27 +153,23 @@ export async function migratePhase0FromLocalStorage(): Promise<boolean> {
     return false;
   }
 
-  phase0MigrationInFlight = true;
+  migrationInFlight[m.legacyKey] = true;
   try {
     const res = await fetch(`${API_URL}/api/lesson-progress/migrate`, {
       method: 'POST',
       credentials: 'include',
       headers: JSON_HEADERS,
-      body: JSON.stringify({
-        lessonId: LESSON_IDS.questionCards,
-        lessonType: LESSON_TYPES.questionCards,
-        payload,
-      }),
+      body: JSON.stringify({ lessonId: m.lessonId, lessonType: m.lessonType, payload }),
     });
     if (!res.ok) {
       // Leave the flag unset and let a later load retry.
-      phase0MigrationInFlight = false;
+      migrationInFlight[m.legacyKey] = false;
       return false;
     }
     // Success (migrated true or false — the server already holds progress either
     // way): set the flag so this browser never refires. The legacy key stays.
     try {
-      window.localStorage.setItem(PHASE0_MIGRATED_FLAG, new Date().toISOString());
+      window.localStorage.setItem(m.migratedFlag, new Date().toISOString());
     } catch {
       // If we cannot persist the flag we simply may retry next load — harmless
       // (the server side is idempotent).
@@ -158,9 +177,19 @@ export async function migratePhase0FromLocalStorage(): Promise<boolean> {
     const body = (await res.json()) as { ok: boolean; migrated: boolean };
     return body.migrated === true;
   } catch {
-    phase0MigrationInFlight = false;
+    migrationInFlight[m.legacyKey] = false;
     return false;
   }
+}
+
+/** Fire the one-time phase-0 (question cards) localStorage migration. */
+export function migratePhase0FromLocalStorage(): Promise<boolean> {
+  return migrateLegacyLesson(PHASE0_MIGRATION);
+}
+
+/** Fire the one-time phase-1 (grill-me session) localStorage migration. */
+export function migratePhase1FromLocalStorage(): Promise<boolean> {
+  return migrateLegacyLesson(PHASE1_MIGRATION);
 }
 
 // ---------------------------------------------------------------------------
@@ -197,6 +226,7 @@ export const LESSON_CATALOG: readonly LessonCatalogEntry[] = [
     phase: 'Phase 1',
     title: 'Grill Me',
     blurb: 'An AI coach interviews you about your answers and helps you shape a real game plan.',
-    available: false,
+    available: true,
+    to: '/lessons/phase-1-grill-me',
   },
 ];

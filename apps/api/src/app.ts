@@ -5,6 +5,7 @@ import type { SetEmailInput, SetEmailResult } from './account';
 import { type Auth, CLIENT_IP_HEADER } from './auth';
 import type { Database } from './db/client';
 import type { CompleteGoogleJoinInput, CompleteGoogleJoinResult } from './google';
+import { createGrillApp, type GrillConfig, type GrillFetch } from './grill';
 import type { JoinInput, JoinResult } from './join';
 import { createLessonProgressApp } from './lesson-progress';
 import { createOrganiserApp } from './organiser';
@@ -24,6 +25,8 @@ export interface AppConfig {
   completeGoogleJoin: (input: CompleteGoogleJoinInput) => Promise<CompleteGoogleJoinResult>;
   /** The signed-in "set my email" coordinator, bound to the db + auth by the caller. */
   setEmail: (input: SetEmailInput) => Promise<SetEmailResult>;
+  /** The AI-coach proxy: provider config + the injected upstream fetch seam. */
+  grill: { config: GrillConfig; fetch: GrillFetch };
 }
 
 const JoinBody = z.object({
@@ -308,6 +311,15 @@ export function createApp(config: AppConfig) {
   // session only exists for an admitted member, so that IS the gate). Uses auth +
   // db already in the config, so nothing new is threaded through AppConfig.
   app.route('/api/lesson-progress', createLessonProgressApp({ auth: config.auth, db: config.db }));
+
+  // The "grill me" AI-coach proxy. Session-gated inside the sub-app (a session
+  // only exists for an admitted member, so that IS the gate). The upstream fetch
+  // is injected via config.grill.fetch — production passes the platform fetch;
+  // tests pass a stub, so no test ever calls a real provider.
+  app.route(
+    '/api/grill',
+    createGrillApp({ auth: config.auth, config: config.grill.config, fetch: config.grill.fetch }),
+  );
 
   // Better Auth owns sign-in / sign-out / get-session / Google callback / etc.
   // It reads the client IP (rate-limit buckets, session ip records) from the

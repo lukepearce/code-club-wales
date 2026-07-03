@@ -17,6 +17,7 @@ import {
 } from './lib/api';
 import { authClient, type AuthClient } from './lib/auth-client';
 import { queryClient } from './lib/query';
+import { GrillMeLesson } from './lessons/grill-me';
 import { LessonsIndexPage } from './lessons/lessons-index';
 import { QuestionCardsLesson } from './lessons/question-cards';
 import {
@@ -208,6 +209,14 @@ const questionCardsRoute = createRoute({
   component: QuestionCardsLesson,
 });
 
+// The Grill Me lesson (the AI coach interview + game plan), same session guard.
+const grillMeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/lessons/phase-1-grill-me',
+  beforeLoad: requireSession,
+  component: GrillMeLesson,
+});
+
 const routeTree = rootRoute.addChildren([
   dashboardRoute,
   signinRoute,
@@ -218,6 +227,7 @@ const routeTree = rootRoute.addChildren([
   accountRoute,
   lessonsIndexRoute,
   questionCardsRoute,
+  grillMeRoute,
 ]);
 
 export const router = createRouter({

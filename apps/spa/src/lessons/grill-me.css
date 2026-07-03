@@ -1,0 +1,517 @@
+/*
+ * Grill Me lesson — a faithful port of apps/web/lessons/phase-1-grill-me.html.
+ * Every rule is scoped under .grill-lesson so the coral/gold/sage design cannot
+ * leak into the rest of the SPA. The fonts (Caveat, Fraunces, JetBrains Mono,
+ * Manrope) are loaded in index.html. The Game Plan poster (.gp-*) is NOT styled
+ * here — those styles ship inline via planStyles() so the downloadable keepsake
+ * is self-contained.
+ */
+
+.grill-lesson {
+  /* Palette + design tokens, scoped to the lesson container. */
+  --ink: #1c2151;
+  --ink-2: #2f3c7e;
+  --coral: #f96167;
+  --coral-deep: #c5453d;
+  --gold: #f9e795;
+  --gold-deep: #b08800;
+  --sage: #5a7d65;
+  --sage-deep: #3f5a48;
+  --paper: #faf7f0;
+  --paper-2: #f0ece1;
+  --line: rgba(28, 33, 81, 0.12);
+
+  /* Bleed out of the padded .app-main so the paper page fills the viewport. */
+  margin: -1.5rem;
+  position: relative;
+  min-height: calc(100vh - 4rem);
+  font-family: 'Manrope', system-ui, sans-serif;
+  color: var(--ink);
+  line-height: 1.55;
+  background: var(--paper);
+  background-image:
+    radial-gradient(circle at 88% 5%, rgba(249, 97, 103, 0.07), transparent 38%),
+    radial-gradient(circle at 12% 90%, rgba(47, 60, 126, 0.07), transparent 38%);
+}
+
+.grill-lesson * {
+  box-sizing: border-box;
+}
+
+.grill-lesson .grain {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  opacity: 0.3;
+  mix-blend-mode: multiply;
+  z-index: 0;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.06 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+}
+
+.grill-lesson .wrap {
+  position: relative;
+  z-index: 1;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 32px 32px 80px;
+}
+
+.grill-lesson header.brand {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 24px;
+}
+.grill-lesson .logo {
+  font-family: 'Fraunces', serif;
+  font-style: italic;
+  font-weight: 600;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  text-decoration: none;
+  color: inherit;
+}
+.grill-lesson .logo .flag {
+  font-size: 20px;
+  line-height: 1;
+  margin-right: 6px;
+  display: inline-block;
+  transform: translateY(2px);
+}
+.grill-lesson .toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.grill-lesson .btn {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink-2);
+  cursor: pointer;
+  border-radius: 2px;
+  transition:
+    background 0.15s,
+    color 0.15s;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.grill-lesson .btn:hover {
+  background: var(--ink-2);
+  color: #fff;
+  border-color: var(--ink-2);
+}
+.grill-lesson .btn.primary {
+  background: var(--coral);
+  color: #fff;
+  border-color: var(--coral);
+  font-weight: 700;
+}
+.grill-lesson .btn.primary:hover {
+  background: var(--coral-deep);
+  border-color: var(--coral-deep);
+}
+.grill-lesson .btn[disabled] {
+  background: var(--paper-2);
+  color: rgba(28, 33, 81, 0.4);
+  border-color: var(--line);
+  cursor: not-allowed;
+}
+.grill-lesson .btn[disabled]:hover {
+  background: var(--paper-2);
+  color: rgba(28, 33, 81, 0.4);
+  border-color: var(--line);
+}
+
+.grill-lesson .lesson-head {
+  margin-bottom: 22px;
+}
+.grill-lesson .eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: var(--coral-deep);
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.grill-lesson .lesson-head h1 {
+  font-family: 'Fraunces', serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-size: clamp(30px, 6vw, 46px);
+  margin: 0 0 8px;
+  line-height: 1.04;
+}
+.grill-lesson .lesson-head h1 em {
+  font-style: italic;
+  color: var(--coral-deep);
+}
+.grill-lesson .lesson-head .sub {
+  font-size: 16px;
+  color: rgba(28, 33, 81, 0.8);
+  max-width: 60ch;
+}
+
+/* HOW IT WORKS */
+.grill-lesson .instructions {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--ink-2);
+  margin-bottom: 24px;
+  padding: 0;
+  border-radius: 0 4px 4px 0;
+}
+.grill-lesson .instructions summary {
+  padding: 16px 22px;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: 'Fraunces', serif;
+  font-weight: 500;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+.grill-lesson .instructions summary::-webkit-details-marker {
+  display: none;
+}
+.grill-lesson .instructions summary::after {
+  content: '+';
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 22px;
+  color: var(--coral);
+  transition: transform 0.2s;
+}
+.grill-lesson .instructions[open] summary::after {
+  transform: rotate(45deg);
+}
+.grill-lesson .instructions-body {
+  padding: 4px 24px 22px;
+}
+.grill-lesson .instructions-body p,
+.grill-lesson .instructions-body li {
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: rgba(28, 33, 81, 0.85);
+}
+.grill-lesson .instructions-body ol {
+  padding-left: 22px;
+  margin: 0;
+}
+.grill-lesson .instructions-body ol li {
+  margin-bottom: 6px;
+}
+.grill-lesson .instructions-body ol li::marker {
+  color: var(--coral);
+  font-weight: 600;
+}
+
+/* INTAKE */
+.grill-lesson .card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 26px 26px 24px;
+  box-shadow: 0 1px 0 rgba(28, 33, 81, 0.04);
+}
+.grill-lesson .card h2 {
+  font-family: 'Fraunces', serif;
+  font-weight: 600;
+  font-size: 22px;
+  letter-spacing: -0.01em;
+  margin: 0 0 4px;
+}
+.grill-lesson .card .lead {
+  font-size: 15px;
+  color: rgba(28, 33, 81, 0.8);
+  margin: 0 0 18px;
+}
+.grill-lesson .recap {
+  background: var(--paper-2);
+  border-radius: 5px;
+  padding: 14px 16px;
+  margin: 0 0 18px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.grill-lesson .recap .qa {
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.grill-lesson .recap .qa:last-child {
+  border-bottom: none;
+}
+.grill-lesson .recap .qa .q {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-2);
+  font-family: 'JetBrains Mono', monospace;
+  margin-bottom: 3px;
+}
+.grill-lesson .recap .qa .a {
+  font-size: 15px;
+  color: var(--ink);
+}
+.grill-lesson .field-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--coral-deep);
+  font-weight: 600;
+  display: block;
+  margin: 0 0 6px;
+}
+.grill-lesson input.text,
+.grill-lesson textarea.text {
+  width: 100%;
+  font-family: 'Manrope', sans-serif;
+  font-size: 15px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+.grill-lesson textarea.text {
+  min-height: 120px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.grill-lesson input.text:focus,
+.grill-lesson textarea.text:focus {
+  outline: none;
+  border-color: var(--ink-2);
+}
+.grill-lesson .row-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.grill-lesson .link-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-decoration: underline;
+  font-family: inherit;
+}
+.grill-lesson .link-btn:hover {
+  color: var(--coral-deep);
+}
+.grill-lesson .muted {
+  font-size: 13px;
+  color: rgba(28, 33, 81, 0.55);
+}
+
+/* CHAT */
+.grill-lesson .chat-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.grill-lesson .chat-meta .who {
+  font-family: 'Fraunces', serif;
+  font-style: italic;
+  font-size: 17px;
+}
+.grill-lesson .chat-meta .who b {
+  font-style: normal;
+  font-weight: 700;
+}
+.grill-lesson .chat {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 18px;
+  min-height: 320px;
+  max-height: 56vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.grill-lesson .msg {
+  display: flex;
+  gap: 10px;
+  max-width: 88%;
+}
+.grill-lesson .msg .bubble {
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.grill-lesson .msg .tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  align-self: flex-end;
+  padding-bottom: 4px;
+  opacity: 0.6;
+}
+.grill-lesson .msg.coach {
+  align-self: flex-start;
+}
+.grill-lesson .msg.coach .bubble {
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-bottom-left-radius: 3px;
+}
+.grill-lesson .msg.coach .tag {
+  color: var(--coral-deep);
+}
+.grill-lesson .msg.me {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+.grill-lesson .msg.me .bubble {
+  background: var(--ink-2);
+  color: #fff;
+  border-bottom-right-radius: 3px;
+}
+.grill-lesson .msg.me .tag {
+  color: var(--ink-2);
+}
+.grill-lesson .typing {
+  align-self: flex-start;
+  font-size: 14px;
+  color: rgba(28, 33, 81, 0.5);
+  font-style: italic;
+}
+.grill-lesson .typing .dots span {
+  animation: grill-blink 1.2s infinite;
+}
+.grill-lesson .typing .dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.grill-lesson .typing .dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes grill-blink {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+.grill-lesson .composer {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+  align-items: flex-end;
+}
+.grill-lesson .composer textarea {
+  flex: 1;
+  font-family: 'Manrope', sans-serif;
+  font-size: 15px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 11px 13px;
+  resize: none;
+  min-height: 48px;
+  max-height: 160px;
+  line-height: 1.5;
+}
+.grill-lesson .composer textarea:focus {
+  outline: none;
+  border-color: var(--ink-2);
+}
+.grill-lesson .composer .btn {
+  height: 48px;
+}
+
+.grill-lesson .finish-row {
+  margin-top: 14px;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.grill-lesson .err {
+  color: var(--coral-deep);
+  font-size: 13px;
+  margin-top: 8px;
+  min-height: 16px;
+}
+
+/* SPEC (the poster mount — the poster itself is styled by planStyles()). */
+.grill-lesson .spec-body {
+  margin-top: 4px;
+}
+
+/* Loading / error panels (server is the source of truth). */
+.grill-lesson .grill-panel {
+  position: relative;
+  z-index: 1;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 64px 32px;
+  text-align: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--ink-2);
+}
+.grill-lesson .grill-panel .btn {
+  margin-top: 16px;
+}
+
+.grill-lesson footer.foot {
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: rgba(28, 33, 81, 0.5);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.grill-lesson footer .made {
+  font-family: 'Caveat', cursive;
+  text-transform: none;
+  font-size: 18px;
+  letter-spacing: 0;
+  color: var(--coral-deep);
+}
+
+@media (max-width: 560px) {
+  .grill-lesson .wrap {
+    padding: 22px 18px 64px;
+  }
+  .grill-lesson .msg {
+    max-width: 95%;
+  }
+}
