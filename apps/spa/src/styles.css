@@ -175,3 +175,101 @@ body {
 .muted {
   color: #999;
 }
+
+/* Lessons index — a simple card grid of available lessons with progress state. */
+.lessons-index {
+  max-width: 44rem;
+}
+
+.lesson-list {
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+}
+
+.lesson-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border: 1px solid #e5e5e5;
+  border-radius: 0.5rem;
+  padding: 1.25rem;
+  background: #fff;
+}
+
+.lesson-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.lesson-phase {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #777;
+}
+
+.lesson-status {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-radius: 999px;
+  padding: 0.1rem 0.55rem;
+}
+
+.lesson-status.status-not-started {
+  background: #f1f1f1;
+  color: #666;
+}
+
+.lesson-status.status-in-progress {
+  background: #fff3cd;
+  color: #8a6d00;
+}
+
+.lesson-status.status-completed {
+  background: #e3f4e7;
+  color: #276a3a;
+}
+
+.lesson-title {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.lesson-blurb {
+  margin: 0;
+  color: #444;
+  font-size: 0.95rem;
+  flex: 1;
+}
+
+.lesson-open {
+  align-self: flex-start;
+  margin-top: 0.25rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: 0.25rem;
+  background: #f96167;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.lesson-open:hover {
+  background: #c5453d;
+}
+
+.lesson-soon {
+  align-self: flex-start;
+  margin-top: 0.25rem;
+  font-size: 0.85rem;
+  color: #999;
+  font-style: italic;
+}

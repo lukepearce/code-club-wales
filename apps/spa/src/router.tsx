@@ -17,6 +17,8 @@ import {
 } from './lib/api';
 import { authClient, type AuthClient } from './lib/auth-client';
 import { queryClient } from './lib/query';
+import { LessonsIndexPage } from './lessons/lessons-index';
+import { QuestionCardsLesson } from './lessons/question-cards';
 import {
   AccountPage,
   DashboardPage,
@@ -120,6 +122,7 @@ function RootLayout() {
         <strong>Code Club Wales</strong>
         <nav>
           <Link to="/">Dashboard</Link>
+          <Link to="/lessons">Lessons</Link>
           <Link to="/join">Join</Link>
           <Link to="/signin">Sign in</Link>
           <Link to="/reset">Reset</Link>
@@ -188,6 +191,23 @@ const accountRoute = createRoute({
   component: AccountPage,
 });
 
+// The lessons index — session-gated like the dashboard. Lists available lessons
+// with each one's progress state.
+const lessonsIndexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/lessons',
+  beforeLoad: requireSession,
+  component: LessonsIndexPage,
+});
+
+// The Question Cards lesson itself, behind the same session guard.
+const questionCardsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/lessons/phase-0-question-cards',
+  beforeLoad: requireSession,
+  component: QuestionCardsLesson,
+});
+
 const routeTree = rootRoute.addChildren([
   dashboardRoute,
   signinRoute,
@@ -196,6 +216,8 @@ const routeTree = rootRoute.addChildren([
   resetRoute,
   welcomeRoute,
   accountRoute,
+  lessonsIndexRoute,
+  questionCardsRoute,
 ]);
 
 export const router = createRouter({

@@ -1,8 +1,9 @@
 import { isSynthetic } from '@codeclub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
-import { type FormEvent, useState } from 'react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { type FormEvent, useEffect, useState } from 'react';
 import { authClient, linkGoogle, signInWithGoogle } from './lib/auth-client';
+import { LESSON_PROGRESS_KEY, migratePhase0FromLocalStorage } from './lib/lessons';
 import {
   admitMember,
   allowMemberReset,
@@ -381,8 +382,20 @@ export function ResetPage() {
  */
 export function DashboardPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { data } = authClient.useSession();
   const who = data?.user.displayUsername ?? data?.user.username ?? data?.user.name;
+
+  // Fire the one-time localStorage migration on dashboard load when signed in
+  // (the contract allows it here or on the lessons index). Idempotent: the
+  // persisted flag guards across sessions, an in-flight guard within one.
+  useEffect(() => {
+    void migratePhase0FromLocalStorage().then((migrated) => {
+      if (migrated) {
+        void queryClient.invalidateQueries({ queryKey: LESSON_PROGRESS_KEY });
+      }
+    });
+  }, [queryClient]);
 
   async function onSignOut() {
     await authClient.signOut();
@@ -392,7 +405,10 @@ export function DashboardPage() {
   return (
     <section>
       <h1>Welcome{who ? `, ${who}` : ''}</h1>
-      <p>You are admitted and signed in. Lessons and the AI coach will appear here.</p>
+      <p>You are admitted and signed in. Head to your lessons to keep building your game.</p>
+      <p>
+        <Link to="/lessons">Go to lessons →</Link>
+      </p>
       <button type="button" onClick={onSignOut}>
         Sign out
       </button>
