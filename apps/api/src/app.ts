@@ -10,6 +10,7 @@ import type { JoinInput, JoinResult } from './join';
 import { createLessonProgressApp } from './lesson-progress';
 import { createOrganiserApp } from './organiser';
 import type { ResetInput, ResetResult } from './reset';
+import { createSlugApp } from './slug';
 
 export interface AppConfig {
   auth: Auth;
@@ -305,6 +306,13 @@ export function createApp(config: AppConfig) {
   // route is gated by the Organiser check inside createOrganiserApp (403 for
   // non-Organisers).
   app.route('/api/organiser', createOrganiserApp({ auth: config.auth, db: config.db }));
+
+  // Personal-site slug surface: the signed-in member's claim + own-state read,
+  // and the Organiser-only Verification queue (verify / reject). Each audience is
+  // gated inside the sub-app — the member routes by a session, the Verification
+  // routes by the Organiser flag (403 for non-Organisers). Reuses auth + db from
+  // the config, so nothing new is threaded through AppConfig.
+  app.route('/api/slug', createSlugApp({ auth: config.auth, db: config.db }));
 
   // Lesson-progress surface: the signed-in member's per-lesson save/load +
   // one-shot legacy-localStorage migration. Session-gated inside the sub-app (a
