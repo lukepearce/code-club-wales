@@ -1,0 +1,7 @@
+{
+  "installCommand": "npx --yes pnpm@10.32.1 install --frozen-lockfile",
+  "buildCommand": "npx --yes pnpm@10.32.1 exec turbo run build --filter=@codeclub/spa",
+  "outputDirectory": "dist",
+  "ignoreCommand": "npx --yes turbo-ignore",
+  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+}
