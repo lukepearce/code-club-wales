@@ -20,6 +20,20 @@ export const GOOGLE_PROVIDER_ID = 'google';
 /** Fallback display_name for a Google join whose profile carries no name. */
 const DEFAULT_DISPLAY_NAME = 'Crew member';
 
+/**
+ * The single-valued header Better Auth reads the client IP from (rate-limit
+ * buckets, session ip records). Better Auth cannot resolve the IP itself
+ * behind Railway's proxy — x-forwarded-for arrives as "client, <railway
+ * hops>", and a multi-hop header is only trusted against an enumerable
+ * trusted-proxy list, which Railway does not publish — so without this it
+ * falls back to ONE shared per-path bucket (one abusive client throttles
+ * everyone). The app layer owns the Railway-specific resolution and sets this
+ * header on the request it hands to the auth handler (see the /api/auth mount
+ * in app.ts, which also strips any inbound copy so a caller can never pick
+ * their own bucket). Project-prefixed so no upstream proxy sets it by accident.
+ */
+export const CLIENT_IP_HEADER = 'x-codeclub-client-ip';
+
 /** Username length bounds — the canonical rule lives in usernamePolicy. */
 const MIN_USERNAME_LENGTH = 3;
 const MAX_USERNAME_LENGTH = 20;
@@ -92,9 +106,12 @@ export function createAuth(config: AuthConfig) {
         usernameValidator: (value) => validateUsername(value).ok,
       }),
     ],
-    advanced: config.cookieDomain
-      ? { crossSubDomainCookies: { enabled: true, domain: config.cookieDomain } }
-      : undefined,
+    advanced: {
+      ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
+      ...(config.cookieDomain
+        ? { crossSubDomainCookies: { enabled: true, domain: config.cookieDomain } }
+        : {}),
+    },
     databaseHooks: {
       account: {
         create: {

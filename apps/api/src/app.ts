@@ -2,7 +2,7 @@ import { type Context, Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import type { SetEmailInput, SetEmailResult } from './account';
-import type { Auth } from './auth';
+import { type Auth, CLIENT_IP_HEADER } from './auth';
 import type { Database } from './db/client';
 import type { CompleteGoogleJoinInput, CompleteGoogleJoinResult } from './google';
 import type { JoinInput, JoinResult } from './join';
@@ -52,17 +52,29 @@ const EmailBody = z.object({
 });
 
 /**
+ * The client IP as Railway's edge reports it: the LEFTMOST hop of
+ * `x-forwarded-for`. Railway controls that header (its published rule: "take
+ * the first IP — it works consistently across both routing paths") and
+ * appends its own hop IPs after the client's, so the first entry is the one
+ * to trust. Absent in local/test requests. When Cloudflare fronts the API
+ * (orange-cloud, a planned infra step), prefer `cf-connecting-ip` here —
+ * behind Cloudflare the leftmost x-forwarded-for hop becomes Cloudflare's
+ * edge, not the client.
+ */
+function forwardedClientIp(c: Context): string | undefined {
+  const forwarded = c.req.header('x-forwarded-for');
+  const first = forwarded?.split(',')[0]?.trim();
+  return first || undefined;
+}
+
+/**
  * Best-effort client IP for Cloudflare's optional `remoteip`. Prefer
  * `cf-connecting-ip` (set by Cloudflare), else the first hop of
  * `x-forwarded-for`. Absent in local/test requests — the verifier omits
  * remoteip when this is undefined.
  */
 function clientIp(c: Context): string | undefined {
-  const cf = c.req.header('cf-connecting-ip');
-  if (cf) return cf;
-  const forwarded = c.req.header('x-forwarded-for');
-  const first = forwarded?.split(',')[0]?.trim();
-  return first || undefined;
+  return c.req.header('cf-connecting-ip') || forwardedClientIp(c);
 }
 
 /**
@@ -290,7 +302,17 @@ export function createApp(config: AppConfig) {
   app.route('/api/organiser', createOrganiserApp({ auth: config.auth, db: config.db }));
 
   // Better Auth owns sign-in / sign-out / get-session / Google callback / etc.
-  app.on(['GET', 'POST'], '/api/auth/*', (c) => config.auth.handler(c.req.raw));
+  // It reads the client IP (rate-limit buckets, session ip records) from the
+  // single-valued CLIENT_IP_HEADER, which only this mount may set: resolve the
+  // client from Railway's x-forwarded-for and rebuild the request with it,
+  // stripping any inbound copy so a caller can never choose their own bucket.
+  app.on(['GET', 'POST'], '/api/auth/*', (c) => {
+    const headers = new Headers(c.req.raw.headers);
+    headers.delete(CLIENT_IP_HEADER);
+    const ip = forwardedClientIp(c);
+    if (ip) headers.set(CLIENT_IP_HEADER, ip);
+    return config.auth.handler(new Request(c.req.raw, { headers }));
+  });
 
   return app;
 }
