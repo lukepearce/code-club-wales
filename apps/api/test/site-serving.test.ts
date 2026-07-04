@@ -242,9 +242,9 @@ describe('site serving: explicit hosts and non-codeclub hosts pass through', () 
   });
 
   it('lets the api host reach the API routes themselves', async () => {
-    // Signed out, so /api/slug answers 401 — proof the request reached the
-    // slug surface rather than being swallowed by site serving.
-    const res = await get('/api/slug', 'api.codeclub.wales');
+    // Signed out, so /api/site answers 401 — proof the request reached the
+    // site surface rather than being swallowed by site serving.
+    const res = await get('/api/site', 'api.codeclub.wales');
     expect(res.status).toBe(401);
   });
 
