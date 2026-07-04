@@ -10,6 +10,7 @@ import type { JoinInput, JoinResult } from './join';
 import { createLessonProgressApp } from './lesson-progress';
 import { createOrganiserApp } from './organiser';
 import type { ResetInput, ResetResult } from './reset';
+import { createSiteServingMiddleware } from './site-serving';
 import { createSlugApp } from './slug';
 
 export interface AppConfig {
@@ -89,6 +90,14 @@ function clientIp(c: Context): string | undefined {
  */
 export function createApp(config: AppConfig) {
   const app = new Hono();
+
+  // Personal-site wildcard serving. Mounted FIRST — before CORS and every API
+  // route — so a request whose Host is an unknown `<label>.codeclub.wales`
+  // subdomain is answered entirely here (live Revision file, or the neutral
+  // placeholder) and can never fall through to the API surface. Explicit hosts
+  // (the apex, www, my, api) and non-codeclub hosts (localhost, Railway
+  // internal) pass straight through.
+  app.use('*', createSiteServingMiddleware({ db: config.db }));
 
   app.use(
     '/api/*',

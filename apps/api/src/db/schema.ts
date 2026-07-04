@@ -1,4 +1,23 @@
-import { boolean, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import {
+  type AnyPgColumn,
+  boolean,
+  customType,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+/**
+ * Postgres `bytea` — drizzle has no built-in binary column type. Reads come
+ * back as node Buffers; callers converting to web-platform types (e.g. Hono
+ * response bodies) must convert to Uint8Array explicitly.
+ */
+const bytea = customType<{ data: Buffer }>({
+  dataType: () => 'bytea',
+});
 
 // ---------------------------------------------------------------------------
 // Better Auth core tables (VANILLA) + username plugin columns.
@@ -91,6 +110,13 @@ export const crewMember = pgTable('crew_member', {
   slug: text('slug'),
   slug_claimed_at: timestamp('slug_claimed_at', { withTimezone: true }),
   slug_verified_at: timestamp('slug_verified_at', { withTimezone: true }),
+  // The Revision `<slug>.codeclub.wales` serves. THE serving invariant: a site
+  // is on the air iff this is non-null. Lifecycle actions keep it consistent
+  // with slug_verified_at ("live and advertised"). The lazy AnyPgColumn
+  // reference breaks the circular TS type between this table and site_revision.
+  live_revision_id: uuid('live_revision_id').references((): AnyPgColumn => siteRevision.id, {
+    onDelete: 'set null',
+  }),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -132,9 +158,59 @@ export const lessonProgress = pgTable(
   (table) => [primaryKey({ columns: [table.crew_member_id, table.lesson_id] })],
 );
 
+// ---------------------------------------------------------------------------
+// Personal-site storage — a site is a flat set of files (CONTEXT.md).
+//
+// site_draft_file    the member's private working copy: one row per file per
+//                    Crew member; every write is an upsert on the composite PK.
+// site_revision      the immutable snapshot a Publish creates. NEVER updated —
+//                    rollback re-points crew_member.live_revision_id instead.
+// site_revision_file the files frozen into a Revision.
+//
+// Paths are canonical (normalised + validated by the shared site-file-policy)
+// BEFORE they reach these tables; content is raw bytes for text and images
+// alike, so serving never guesses at encodings.
+// ---------------------------------------------------------------------------
+
+export const siteDraftFile = pgTable(
+  'site_draft_file',
+  {
+    crew_member_id: uuid('crew_member_id')
+      .notNull()
+      .references(() => crewMember.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    content: bytea('content').notNull(),
+    updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.crew_member_id, table.path] })],
+);
+
+export const siteRevision = pgTable('site_revision', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  crew_member_id: uuid('crew_member_id')
+    .notNull()
+    .references(() => crewMember.id, { onDelete: 'cascade' }),
+  created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const siteRevisionFile = pgTable(
+  'site_revision_file',
+  {
+    revision_id: uuid('revision_id')
+      .notNull()
+      .references(() => siteRevision.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    content: bytea('content').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.revision_id, table.path] })],
+);
+
 export type User = typeof user.$inferSelect;
 export type Session = typeof session.$inferSelect;
 export type Account = typeof account.$inferSelect;
 export type Verification = typeof verification.$inferSelect;
 export type CrewMember = typeof crewMember.$inferSelect;
 export type LessonProgress = typeof lessonProgress.$inferSelect;
+export type SiteDraftFile = typeof siteDraftFile.$inferSelect;
+export type SiteRevision = typeof siteRevision.$inferSelect;
+export type SiteRevisionFile = typeof siteRevisionFile.$inferSelect;

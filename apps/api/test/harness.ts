@@ -97,6 +97,12 @@ export interface TestHarness {
   resetWindowByUsername: (username: string) => Promise<Date | null>;
   /** Resolve a Better Auth user id from a username (for route params in tests). */
   userIdByUsername: (username: string) => Promise<string>;
+  /**
+   * Resolve a crew_member.id (the domain uuid, NOT the Better Auth user id)
+   * from a username — for seeding rows that FK crew_member directly (site
+   * Drafts/Revisions, lesson progress) without walking the join by hand.
+   */
+  crewMemberIdByUsername: (username: string) => Promise<string>;
   /** Raw connection string, e.g. for opening a second client in a test. */
   connectionString: string;
   /** The started Testcontainers Postgres container. */
@@ -175,7 +181,8 @@ export async function setupTestApp(options: TestHarnessOptions = {}): Promise<Te
   const completeGoogle = (input: CompleteGoogleJoinInput): Promise<CompleteGoogleJoinResult> =>
     completeGoogleJoin({ db, organiserUsernames }, input);
 
-  const setEmailFn = (input: SetEmailInput): Promise<SetEmailResult> => setEmail({ db, auth }, input);
+  const setEmailFn = (input: SetEmailInput): Promise<SetEmailResult> =>
+    setEmail({ db, auth }, input);
 
   const app = createApp({
     auth,
@@ -223,6 +230,20 @@ export async function setupTestApp(options: TestHarnessOptions = {}): Promise<Te
     return found.id;
   };
 
+  const crewMemberIdByUsername = async (username: string): Promise<string> => {
+    const userId = await userIdByUsername(username);
+    const rows = await db
+      .select({ id: crewMember.id })
+      .from(crewMember)
+      .where(eq(crewMember.user_id, userId))
+      .limit(1);
+    const found = rows[0];
+    if (!found) {
+      throw new Error(`crewMemberIdByUsername: no crew member for username "${username}"`);
+    }
+    return found.id;
+  };
+
   const setResetWindowByUsername = async (username: string, until: Date | null): Promise<void> => {
     const userId = await userIdByUsername(username);
     await db
@@ -259,6 +280,7 @@ export async function setupTestApp(options: TestHarnessOptions = {}): Promise<Te
     setResetWindowByUsername,
     resetWindowByUsername,
     userIdByUsername,
+    crewMemberIdByUsername,
     connectionString,
     container,
     teardown,

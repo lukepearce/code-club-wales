@@ -9,6 +9,7 @@
 //   turnstile.ts         Cloudflare Turnstile server-side verifier
 //   lesson-progress.ts   lesson progress tracking policy
 //   slug-policy.ts       normalize / validate slugs
+//   site-file-policy.ts  Personal-site flat-file rules: paths, kinds, caps
 //
 // Each module is re-exported below so apps can import the whole domain surface
 // from '@codeclub/shared' or the '@codeclub/shared/domain' subpath. Exported
@@ -20,6 +21,7 @@ export * from './organiser-policy.js';
 export * from './reset-window.js';
 export * from './turnstile.js';
 export * from './lesson-progress.js';
+export * from './site-file-policy.js';
 export {
   RESERVED_SLUGS,
   normalise as normaliseSlug,
