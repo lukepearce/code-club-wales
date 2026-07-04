@@ -104,8 +104,7 @@ export interface SetEmailRequest {
 }
 
 export type SetEmailResponse =
-  | { ok: true; email: string }
-  | { ok: false; error: string; message?: string };
+  { ok: true; email: string } | { ok: false; error: string; message?: string };
 
 /** POST /api/account/email. Resolves to the parsed body (never throws on status). */
 export async function setAccountEmail(input: SetEmailRequest): Promise<SetEmailResponse> {
@@ -323,4 +322,41 @@ export function verifyPersonalSite(userId: string): Promise<void> {
 /** POST /api/slug/verifications/:id/reject — clear slug + slug_claimed_at. */
 export function rejectPersonalSite(userId: string): Promise<void> {
   return verificationAction(userId, 'reject');
+}
+
+// ---------------------------------------------------------------------------
+// Personal-site Draft — the signed-in member's private working copy
+// (session-gated; the API only ever resolves the CALLER's own Draft, so no
+// member id travels in these calls). The sandboxed preview is not fetched
+// here: the My Site page loads it as an iframe straight from
+// `${API_URL}/api/site/preview/`.
+// ---------------------------------------------------------------------------
+
+/** The two kinds of site file the shared policy admits (mirrors the API). */
+export type DraftFileKind = 'text' | 'image';
+
+/** A Draft file as the My Site page renders it (mirrors DraftFileView). */
+export interface DraftFile {
+  path: string;
+  bytes: number;
+  contentType: string;
+  kind: DraftFileKind;
+  /** UTF-8 contents — text files only (images are viewed via the preview URL). */
+  content?: string;
+}
+
+/** TanStack Query key for the member's own Draft file list. */
+export const DRAFT_FILES_QUERY_KEY = ['site', 'draft'] as const;
+
+/** GET /api/site/draft — the signed-in member's own Draft files. Throws on error. */
+export async function fetchDraftFiles(): Promise<DraftFile[]> {
+  const res = await fetch(`${API_URL}/api/site/draft`, {
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+  });
+  if (!res.ok) {
+    throw new Error('Could not load your Draft.');
+  }
+  const body = (await res.json()) as { ok: true; files: DraftFile[] };
+  return body.files;
 }

@@ -10,6 +10,7 @@ import type { JoinInput, JoinResult } from './join';
 import { createLessonProgressApp } from './lesson-progress';
 import { createOrganiserApp } from './organiser';
 import type { ResetInput, ResetResult } from './reset';
+import { createSiteApp } from './site';
 import { createSiteServingMiddleware } from './site-serving';
 import { createSlugApp } from './slug';
 
@@ -89,7 +90,12 @@ function clientIp(c: Context): string | undefined {
  * its config so tests can mount it against an ephemeral auth/db.
  */
 export function createApp(config: AppConfig) {
-  const app = new Hono();
+  // Non-strict: '/x' and '/x/' match the same route. The sandboxed site
+  // preview depends on this — its iframe loads the DIRECTORY form
+  // (/api/site/preview/) so relative links inside a member's HTML resolve to
+  // sibling preview URLs, and a sub-app's own strict setting is lost when its
+  // routes merge into this app via app.route().
+  const app = new Hono({ strict: false });
 
   // Personal-site wildcard serving. Mounted FIRST — before CORS and every API
   // route — so a request whose Host is an unknown `<label>.codeclub.wales`
@@ -322,6 +328,13 @@ export function createApp(config: AppConfig) {
   // routes by the Organiser flag (403 for non-Organisers). Reuses auth + db from
   // the config, so nothing new is threaded through AppConfig.
   app.route('/api/slug', createSlugApp({ auth: config.auth, db: config.db }));
+
+  // Personal-site authoring surface: the signed-in member's own Draft
+  // (list/write + the sandboxed own-Draft preview) and the Organiser-gated
+  // Revision preview. Each audience is gated inside the sub-app — the member
+  // routes by a session, the Revision preview by the Organiser flag. Reuses
+  // auth + db from the config, so nothing new is threaded through AppConfig.
+  app.route('/api/site', createSiteApp({ auth: config.auth, db: config.db }));
 
   // Lesson-progress surface: the signed-in member's per-lesson save/load +
   // one-shot legacy-localStorage migration. Session-gated inside the sub-app (a

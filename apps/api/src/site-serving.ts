@@ -32,9 +32,11 @@ const EXPLICIT_SUBDOMAINS: ReadonlySet<string> = new Set(['www', 'my', 'api']);
 
 /**
  * The friendly not-found page a LIVE site serves for a path its Revision does
- * not hold. Reason-free and self-contained, like the placeholder.
+ * not hold. Reason-free and self-contained, like the placeholder. Exported so
+ * the Draft/Revision preview routes (site-preview.ts) answer a missing file
+ * with the same page — one serving mechanism, one 404.
  */
-const NOT_FOUND_HTML = `<!doctype html>
+export const NOT_FOUND_HTML = `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />

@@ -598,6 +598,154 @@ body {
   color: rgba(28, 33, 81, 0.4);
 }
 
+/* --- My Site (the Draft studio) ------------------------------------------ */
+
+.app-main > section.my-site {
+  max-width: 1200px;
+}
+
+.site-studio {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 1.75rem;
+  align-items: start;
+}
+
+.site-panel {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow:
+    0 1px 0 rgba(28, 33, 81, 0.04),
+    0 10px 28px -10px rgba(28, 33, 81, 0.12);
+  overflow: hidden;
+}
+
+.site-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.site-panel-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.site-panel-note {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: rgba(28, 33, 81, 0.45);
+  white-space: nowrap;
+}
+
+/* The panel-head refresh button is smaller than the page-level buttons. */
+.site-panel-head button {
+  padding: 5px 10px;
+  font-size: 10px;
+}
+
+.site-file-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+}
+
+.site-file-button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-size: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 7px 8px;
+}
+
+.app-main > section .site-file-button:hover:not(:disabled) {
+  background: var(--paper-2);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+.app-main > section .site-file-button.active {
+  background: var(--ink-2);
+  color: #fff;
+  border-color: var(--ink-2);
+}
+
+.site-file-name {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.site-file-size {
+  font-size: 10px;
+  opacity: 0.65;
+  white-space: nowrap;
+}
+
+.site-code-pre {
+  margin: 0;
+  padding: 14px 16px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow: auto;
+  max-height: 520px;
+  /* Prism themes set their own background; keep the panel's paper white. */
+  background: #fff;
+}
+
+.site-code-pre code {
+  font-family: inherit;
+  font-size: inherit;
+  white-space: pre;
+}
+
+.site-code-empty {
+  padding: 14px 16px;
+}
+
+.site-code-empty p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.site-preview-frame {
+  display: block;
+  width: 100%;
+  height: 520px;
+  border: none;
+  background: #fff;
+}
+
+@media (max-width: 980px) {
+  .site-studio {
+    grid-template-columns: 1fr;
+  }
+
+  .site-preview-frame {
+    height: 420px;
+  }
+}
+
 /* --- Footer ------------------------------------------------------------- */
 
 .app-foot {
