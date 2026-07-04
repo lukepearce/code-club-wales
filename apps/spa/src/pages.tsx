@@ -85,7 +85,10 @@ export function JoinPage() {
 
   return (
     <section>
-      <h1>Request to join</h1>
+      <div className="eyebrow">Become crew</div>
+      <h1>
+        Request to <em>join</em>
+      </h1>
       <p>Pick a username and password. Email is optional.</p>
       <form className="stack" onSubmit={onSubmit}>
         <label>
@@ -144,6 +147,9 @@ export function JoinPage() {
       <p className="auth-note">
         Joining with Google still needs the Organiser to admit you before you can sign in.
       </p>
+      <p className="auth-note">
+        Already a Crew member? <Link to="/signin">Sign in</Link>.
+      </p>
     </section>
   );
 }
@@ -174,6 +180,7 @@ export function SignInPage() {
 
   return (
     <section>
+      <div className="eyebrow">Welcome back</div>
       <h1>Sign in</h1>
       <form className="stack" onSubmit={onSubmit}>
         <label>
@@ -207,6 +214,14 @@ export function SignInPage() {
 
       <div className="auth-divider">or</div>
       <GoogleButton label="Sign in with Google" />
+
+      <p className="auth-note">
+        <Link to="/reset">Forgotten your password?</Link> Ask the Organiser to allow a reset, then
+        set a new one there.
+      </p>
+      <p className="auth-note">
+        New here? <Link to="/join">Request to join</Link>.
+      </p>
     </section>
   );
 }
@@ -345,6 +360,7 @@ export function ResetPage() {
 
   return (
     <section>
+      <div className="eyebrow">Password reset</div>
       <h1>Reset your password</h1>
       <p>
         Ask the Organiser to allow a reset for you. Then, within 5 minutes, set a new password
@@ -389,7 +405,6 @@ export function ResetPage() {
  * slices.
  */
 export function DashboardPage() {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data } = authClient.useSession();
   const who = data?.user.displayUsername ?? data?.user.username ?? data?.user.name;
@@ -405,21 +420,23 @@ export function DashboardPage() {
     });
   }, [queryClient]);
 
-  async function onSignOut() {
-    await authClient.signOut();
-    await navigate({ to: '/signin' });
-  }
-
   return (
     <section>
-      <h1>Welcome{who ? `, ${who}` : ''}</h1>
+      <div className="eyebrow">Your dashboard</div>
+      <h1>
+        Welcome
+        {who ? (
+          <>
+            , <em>{who}</em>
+          </>
+        ) : null}
+      </h1>
       <p>You are admitted and signed in. Head to your lessons to keep building your game.</p>
       <p>
-        <Link to="/lessons">Go to lessons →</Link>
+        <Link className="cta-link" to="/lessons">
+          Go to lessons →
+        </Link>
       </p>
-      <button type="button" onClick={onSignOut}>
-        Sign out
-      </button>
     </section>
   );
 }
@@ -644,7 +661,8 @@ export function AccountPage() {
 
   return (
     <section>
-      <h1>Account settings</h1>
+      <div className="eyebrow">Your account</div>
+      <h1>Settings</h1>
 
       <h2>Email</h2>
       <p>
@@ -694,6 +712,18 @@ export function AccountPage() {
       </button>
 
       <PersonalSiteSection />
+
+      <h2>Organiser</h2>
+      <p>
+        Running the club? Admission, password resets and Personal-site Verification live in the
+        Organiser area. It only opens for the Organiser — everyone else is sent back to their
+        dashboard.
+      </p>
+      <p>
+        <Link className="cta-link" to="/organiser">
+          Open the Organiser area →
+        </Link>
+      </p>
     </section>
   );
 }
@@ -845,6 +875,7 @@ export function OrganiserPage() {
 
   return (
     <section className="organiser">
+      <div className="eyebrow">Club admin</div>
       <h1>Organiser</h1>
       <p>
         Admit people who have requested to join, reject a request to free the username, or allow a

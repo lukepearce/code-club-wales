@@ -203,6 +203,8 @@ export interface LessonCatalogEntry {
   phase: string;
   title: string;
   blurb: string;
+  /** Card accent colour, mirroring the static site's per-lesson card colours. */
+  accent: 'coral' | 'ink' | 'gold' | 'sage';
   /** Available to open now (ported into the SPA), or still to come. */
   available: boolean;
   /** Router path when available. */
@@ -217,6 +219,7 @@ export const LESSON_CATALOG: readonly LessonCatalogEntry[] = [
     title: 'Question Cards',
     blurb:
       'Draw a deck of design questions — blue sky, definition, constraint, stress test — and sketch out the game you want to build.',
+    accent: 'coral',
     available: true,
     to: '/lessons/phase-0-question-cards',
   },
@@ -226,6 +229,7 @@ export const LESSON_CATALOG: readonly LessonCatalogEntry[] = [
     phase: 'Phase 1',
     title: 'Grill Me',
     blurb: 'An AI coach interviews you about your answers and helps you shape a real game plan.',
+    accent: 'ink',
     available: true,
     to: '/lessons/phase-1-grill-me',
   },

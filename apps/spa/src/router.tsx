@@ -8,8 +8,11 @@ import {
   Link,
   Outlet,
   redirect,
+  useLocation,
+  useNavigate,
   useRouter,
 } from '@tanstack/react-router';
+import { useState } from 'react';
 import {
   fetchOrganiserMembers,
   ORGANISER_MEMBERS_QUERY_KEY,
@@ -116,24 +119,87 @@ function AppErrorBoundary({ error }: ErrorComponentProps) {
   return <ErrorComponent error={error} />;
 }
 
+function SignOutButton() {
+  const navigate = useNavigate();
+  const [pending, setPending] = useState(false);
+  async function onSignOut() {
+    setPending(true);
+    try {
+      await authClient.signOut();
+      await navigate({ to: '/signin' });
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <button type="button" onClick={() => void onSignOut()} disabled={pending}>
+      {pending ? 'Signing out…' : 'Sign out'}
+    </button>
+  );
+}
+
+/**
+ * The shell chrome. The nav is session-aware and deliberately lean: signed out
+ * it offers Sign in + Join; signed in it offers Dashboard / Lessons / Settings
+ * and a Sign out. Password reset is linked from the sign-in page, and the
+ * Organiser area from the Settings page — neither earns a permanent nav slot.
+ */
 function RootLayout() {
+  const { data: session, isPending } = authClient.useSession();
+  const { pathname } = useLocation();
+
+  // Lesson pages are full-bleed experiences that render their own brand
+  // header (with a route back to /lessons) — the shell chrome steps aside so
+  // the two headers never stack.
+  if (pathname.startsWith('/lessons/')) {
+    return (
+      <main className="app-main">
+        <Outlet />
+      </main>
+    );
+  }
+
   return (
     <div className="app-shell">
+      <div className="grain" />
       <header className="app-nav">
-        <strong>Code Club Wales</strong>
+        <Link className="logo" to="/">
+          <span className="flag">🏴󠁧󠁢󠁷󠁬󠁳󠁿</span>Code Club Wales
+        </Link>
         <nav>
-          <Link to="/">Dashboard</Link>
-          <Link to="/lessons">Lessons</Link>
-          <Link to="/join">Join</Link>
-          <Link to="/signin">Sign in</Link>
-          <Link to="/reset">Reset</Link>
-          <Link to="/organiser">Organiser</Link>
-          <Link to="/account">Account</Link>
+          {!isPending &&
+            (session ? (
+              <>
+                <Link to="/" activeOptions={{ exact: true }} activeProps={{ className: 'active' }}>
+                  Dashboard
+                </Link>
+                <Link to="/lessons" activeProps={{ className: 'active' }}>
+                  Lessons
+                </Link>
+                <Link to="/account" activeProps={{ className: 'active' }}>
+                  Settings
+                </Link>
+                <SignOutButton />
+              </>
+            ) : (
+              <>
+                <Link to="/signin" activeProps={{ className: 'active' }}>
+                  Sign in
+                </Link>
+                <Link className="cta" to="/join">
+                  Join
+                </Link>
+              </>
+            ))}
         </nav>
       </header>
       <main className="app-main">
         <Outlet />
       </main>
+      <footer className="app-foot">
+        <span>Code Club Wales · 2026</span>
+        <span className="made">made with care in Wales ✶</span>
+      </footer>
     </div>
   );
 }

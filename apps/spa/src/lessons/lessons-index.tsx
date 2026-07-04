@@ -55,7 +55,10 @@ export function LessonsIndexPage() {
 
   return (
     <section className="lessons-index">
-      <h1>Lessons</h1>
+      <div className="eyebrow">Pre-code</div>
+      <h1>
+        The <em>lessons</em>
+      </h1>
       <p>Work through a lesson, then pick up exactly where you left off — your progress is saved.</p>
 
       {listQuery.isError && (
@@ -68,7 +71,7 @@ export function LessonsIndexPage() {
         {LESSON_CATALOG.map((lesson) => {
           const status = statusOf(lesson.lessonId);
           return (
-            <li key={lesson.lessonId} className="lesson-card">
+            <li key={lesson.lessonId} className={`lesson-card accent-${lesson.accent}`}>
               <div className="lesson-card-head">
                 <span className="lesson-phase">{lesson.phase}</span>
                 <span className={`lesson-status status-${status}`}>{STATUS_LABEL[status]}</span>
@@ -77,7 +80,8 @@ export function LessonsIndexPage() {
               <p className="lesson-blurb">{lesson.blurb}</p>
               {lesson.available && lesson.to ? (
                 <Link className="lesson-open" to={lesson.to}>
-                  {status === 'not-started' ? 'Start lesson' : 'Continue'}
+                  {status === 'not-started' ? 'Start lesson' : 'Continue'}{' '}
+                  <span className="arrow">→</span>
                 </Link>
               ) : (
                 <span className="lesson-soon">Coming soon</span>
