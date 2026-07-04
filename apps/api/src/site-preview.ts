@@ -39,9 +39,11 @@ import { draftFileContent, revisionFileContent } from './site-store';
  * only the iframe's own navigation carried the session). Riding the token in
  * the PATH means every relative URL inside the member's HTML inherits it for
  * free. Only the MINT endpoints check the caller: the session resolves the
- * member's own crew_member (no member id travels in any URL), the Organiser
- * gate covers Revisions. A leaked token is bounded — it reads one Draft or
- * one frozen Revision, until PREVIEW_TOKEN_TTL_MS runs out.
+ * member's own crew_member (the mint URL carries no member id, so there is
+ * nothing to tamper with; the SIGNED token payload does name one — ids are
+ * not secrets, and the HMAC stops forgery), the Organiser gate covers
+ * Revisions. A leaked token is bounded — it reads that one member's Draft as
+ * it stands, or one frozen Revision, until PREVIEW_TOKEN_TTL_MS runs out.
  *
  * File-response headers come from site-serving's siteFileHeaders, so preview
  * and live serving can never disagree on types.
@@ -63,8 +65,9 @@ export const PREVIEW_CSP = 'sandbox allow-scripts';
 /**
  * How long a minted preview token lives. Generous on purpose: the SPA mints a
  * fresh token per preview (re)mount, so the TTL only has to outlast one
- * uninterrupted look at a preview, and the token grants nothing but reading
- * files its holder had already been shown.
+ * uninterrupted look at a preview. A Draft token reads the Draft LIVE (edits
+ * made during the TTL included) — still only that one member's site, content
+ * its holder could watch render anyway.
  */
 export const PREVIEW_TOKEN_TTL_MS = 60 * 60 * 1000;
 
@@ -102,10 +105,12 @@ function canonicalPath(raw: string): string | null {
   return validated.ok ? validated.value : null;
 }
 
-/** The minted-token response body, shared by both mint endpoints. */
+/** The minted-token response body, shared by both mint endpoints. `no-store`:
+ * this is a live bearer token on a GET riding a proxy — nothing may cache it. */
 function mintedResponse(c: Context, secret: string, scope: PreviewScope): Response {
   const expiresAt = new Date(Date.now() + PREVIEW_TOKEN_TTL_MS);
   const token = mintPreviewToken(secret, scope, expiresAt);
+  c.header('Cache-Control', 'no-store');
   return c.json({ ok: true, token, expiresAt: expiresAt.toISOString() }, 200);
 }
 
@@ -145,21 +150,20 @@ export function createDraftPreviewApp(deps: SitePreviewDeps): Hono {
     );
   });
 
-  /** The Draft a token unlocks, or null for any refusal (garbage, expired,
-   * or a Revision-scoped token presented here). */
-  function draftIdFromToken(token: string): string | null {
+  /** The crew_member whose Draft a token unlocks, or null for any refusal
+   * (garbage, expired, or a Revision-scoped token presented here). */
+  function crewMemberIdFromToken(token: string): string | null {
     const scope = verifyPreviewToken(deps.previewTokenSecret, token, new Date());
     return scope?.kind === 'draft' ? scope.crewMemberId : null;
   }
 
+  /** The one refusal every dead-token request gets, whatever killed the token. */
+  const expiredLink = (c: Context): Response =>
+    c.json({ ok: false, error: 'unauthenticated', message: 'This preview link has expired.' }, 401);
+
   async function serveDraftFile(c: Context, token: string, path: string): Promise<Response> {
-    const crewMemberId = draftIdFromToken(token);
-    if (crewMemberId == null) {
-      return c.json(
-        { ok: false, error: 'unauthenticated', message: 'This preview link has expired.' },
-        401,
-      );
-    }
+    const crewMemberId = crewMemberIdFromToken(token);
+    if (crewMemberId == null) return expiredLink(c);
     const content = await draftFileContent(deps.db, crewMemberId, path);
     if (content == null) return previewNotFound(c);
     return previewFile(c, path, content);
@@ -171,12 +175,7 @@ export function createDraftPreviewApp(deps: SitePreviewDeps): Hono {
     const path = canonicalPath(c.req.param('path'));
     if (path == null) {
       // Only a live token gets even the friendly 404 — refusals stay uniform.
-      if (draftIdFromToken(c.req.param('token')) == null) {
-        return c.json(
-          { ok: false, error: 'unauthenticated', message: 'This preview link has expired.' },
-          401,
-        );
-      }
+      if (crewMemberIdFromToken(c.req.param('token')) == null) return expiredLink(c);
       return previewNotFound(c);
     }
     return serveDraftFile(c, c.req.param('token'), path);
@@ -196,8 +195,22 @@ export function createDraftPreviewApp(deps: SitePreviewDeps): Hono {
 export function createRevisionPreviewApp(deps: SitePreviewDeps): Hono {
   const app = new Hono();
 
+  /** The mint gate's refusal: the caller isn't the Organiser. */
   const forbidden = (c: Context): Response =>
     c.json({ ok: false, error: 'forbidden', message: 'Organisers only.' }, 403);
+
+  /** The serving refusal: the token is dead or names a different scope. Same
+   * 403 + error code as the old Organiser-gated contract, but the message
+   * tells the truth — the file routes are token-gated, not session-gated. */
+  const badToken = (c: Context): Response =>
+    c.json(
+      {
+        ok: false,
+        error: 'forbidden',
+        message: 'This preview link has expired or does not open this Revision.',
+      },
+      403,
+    );
 
   app.get('/:revisionId/preview-token', async (c) => {
     const authed = await deps.auth.api.getSession({ headers: c.req.raw.headers });
@@ -229,7 +242,7 @@ export function createRevisionPreviewApp(deps: SitePreviewDeps): Hono {
     // The token must name EXACTLY the Revision in the URL — a Draft token or
     // another Revision's token opens nothing here.
     if (scope?.kind !== 'revision' || scope.revisionId !== revisionId) {
-      return forbidden(c);
+      return badToken(c);
     }
     const content = await revisionFileContent(deps.db, revisionId, path);
     if (content == null) return previewNotFound(c);

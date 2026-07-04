@@ -709,12 +709,13 @@ export function MySitePage() {
   const [previewNonce, setPreviewNonce] = useState(0);
 
   // A fresh token per preview (re)mount — keyed on the nonce, so Refresh
-  // remints and an expired token never outlives one click of the button.
+  // remints. staleTime sits under the server's 1-hour token TTL, so a long
+  // sitting re-fetches a live token instead of rendering a dead iframe.
   const tokenQuery = useQuery({
     queryKey: [...PREVIEW_TOKEN_QUERY_KEY, previewNonce],
     queryFn: fetchPreviewToken,
     retry: false,
-    staleTime: Infinity,
+    staleTime: 45 * 60 * 1000,
   });
   const previewToken = tokenQuery.data ?? null;
 

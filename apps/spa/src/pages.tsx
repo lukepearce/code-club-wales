@@ -838,11 +838,13 @@ function VerificationSection() {
  * subresource inside the Revision inherits it.
  */
 function RevisionPreviewFrame({ revisionId, title }: { revisionId: string; title: string }) {
+  // staleTime sits under the server's 1-hour token TTL, so a queue left open
+  // for a long review session re-fetches a live token on the next render.
   const tokenQuery = useQuery({
     queryKey: ['site', 'revision-preview-token', revisionId],
     queryFn: () => fetchRevisionPreviewToken(revisionId),
     retry: false,
-    staleTime: Infinity,
+    staleTime: 45 * 60 * 1000,
   });
 
   if (!tokenQuery.data) {

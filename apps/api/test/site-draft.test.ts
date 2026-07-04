@@ -308,9 +308,11 @@ describe("site preview: the caller's own Draft", () => {
     adaToken = await draftPreviewToken(adaCookie);
   });
 
-  it('mints a URL-path-safe token with an expiry', async () => {
+  it('mints a URL-path-safe token with an expiry, never cacheable', async () => {
     const res = await h.request('/api/site/preview/token', { headers: { cookie: adaCookie } });
     expect(res.status).toBe(200);
+    // A live bearer token on a GET riding a proxy — nothing may cache it.
+    expect(res.headers.get('cache-control')).toBe('no-store');
     const body = (await res.json()) as { ok: boolean; token: string; expiresAt: string };
     expect(body.ok).toBe(true);
     expect(body.token).not.toContain('/');
@@ -384,6 +386,16 @@ describe("site preview: the caller's own Draft", () => {
     });
     // "index.html" parses as a (garbage) token, never as a cookie-gated path.
     expect(res.status).toBe(401);
+  });
+
+  it('refuses a REVISION-scoped token here with 401 — scopes never cross surfaces', async () => {
+    const revisionToken = mintPreviewToken(
+      h.previewTokenSecret,
+      { kind: 'revision', revisionId: '00000000-0000-4000-8000-000000000000' },
+      new Date(Date.now() + 60_000),
+    );
+    expect((await getPreview(revisionToken, '/')).status).toBe(401);
+    expect((await getPreview(revisionToken, '/index.html')).status).toBe(401);
   });
 });
 
