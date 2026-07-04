@@ -736,6 +736,60 @@ body {
   background: #fff;
 }
 
+/* --- My Site: image upload + thumbnails ---------------------------------- */
+
+/* Let the upload refusal notice wrap onto its own full-width line. */
+.site-files .site-panel-head {
+  flex-wrap: wrap;
+}
+
+.site-upload-notice {
+  flex-basis: 100%;
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--coral-deep);
+}
+
+.site-file-thumb {
+  width: 20px;
+  height: 20px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: #fff;
+  vertical-align: -5px;
+  margin-right: 6px;
+}
+
+.site-code-image {
+  margin: 0;
+  padding: 14px 16px;
+}
+
+.site-code-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--paper-2);
+}
+
+.site-code-image figcaption {
+  margin-top: 10px;
+  font-size: 13px;
+  color: rgba(28, 33, 81, 0.75);
+}
+
+.site-code-image code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  background: var(--paper-2);
+  padding: 1px 5px;
+  border-radius: 2px;
+}
+
 /* --- My Site: the chat pane + prompt-coach callout ----------------------- */
 
 .site-chat {

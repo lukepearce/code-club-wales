@@ -516,6 +516,34 @@ export async function fetchDraftFiles(): Promise<DraftFile[]> {
   return body.files;
 }
 
+export type UploadDraftImageResponse =
+  | { ok: true; path: string; bytes: number; contentType: string | null; kind: DraftFileKind }
+  | { ok: false; error: string; reasons?: string[]; message?: string };
+
+/**
+ * PUT /api/site/draft/files/:path with RAW image bytes (the upload form of the
+ * Draft write — text files travel as JSON, images as the request body itself).
+ * Resolves to the parsed body (never throws on HTTP status), so the upload
+ * control can surface the policy's refusal reasons inline. The server's
+ * site-file-policy stays authoritative; the client pre-check only exists for
+ * friendlier, faster feedback.
+ */
+export async function uploadDraftImage(input: {
+  path: string;
+  bytes: Blob;
+}): Promise<UploadDraftImageResponse> {
+  try {
+    const res = await fetch(`${API_URL}/api/site/draft/files/${encodeURIComponent(input.path)}`, {
+      method: 'PUT',
+      credentials: 'include',
+      body: input.bytes,
+    });
+    return (await res.json()) as UploadDraftImageResponse;
+  } catch {
+    return { ok: false, error: 'network', message: 'Could not reach the server. Try again.' };
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Personal-site chat — the AI coach that edits the Draft, plus the prompt
 // coach. Session-gated; the transcript is server-side (one per member, capped)

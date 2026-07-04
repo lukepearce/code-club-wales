@@ -60,7 +60,13 @@ describe('site-file-policy: validateSitePath', () => {
   });
 
   it('rejects directories — flat sites only — with has_directory', () => {
-    for (const input of ['css/style.css', 'images/cat.png', '/index.html', 'a\\b.html', '../evil.html']) {
+    for (const input of [
+      'css/style.css',
+      'images/cat.png',
+      '/index.html',
+      'a\\b.html',
+      '../evil.html',
+    ]) {
       const result = validateSitePath(input);
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -70,7 +76,15 @@ describe('site-file-policy: validateSitePath', () => {
   });
 
   it('rejects unsupported extensions (svg is scriptable, no build inputs ever)', () => {
-    for (const input of ['logo.svg', 'notes.txt', 'app.jsx', 'app.ts', 'data.json', 'font.woff2', 'movie.mp4']) {
+    for (const input of [
+      'logo.svg',
+      'notes.txt',
+      'app.jsx',
+      'app.ts',
+      'data.json',
+      'font.woff2',
+      'movie.mp4',
+    ]) {
       const result = validateSitePath(input);
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -201,6 +215,10 @@ describe('site-file-policy: validateSiteWrite', () => {
   it('gives images their own (larger) per-file cap', () => {
     const bigForText = MAX_TEXT_FILE_BYTES + 1;
     expect(validateSiteWrite({ path: 'photo.png', bytes: bigForText }, noFiles).ok).toBe(true);
+    // Exactly at the image cap passes; one byte over is refused.
+    expect(validateSiteWrite({ path: 'photo.png', bytes: MAX_IMAGE_FILE_BYTES }, noFiles).ok).toBe(
+      true,
+    );
     const over = validateSiteWrite({ path: 'photo.png', bytes: MAX_IMAGE_FILE_BYTES + 1 }, noFiles);
     expect(over.ok).toBe(false);
     if (!over.ok) {
