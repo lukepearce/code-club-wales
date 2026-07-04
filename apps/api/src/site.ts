@@ -10,14 +10,22 @@ import {
   type SiteState,
 } from '@codeclub/shared';
 import { and, eq, isNotNull, ne } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import type { Auth } from './auth';
 import type { Database } from './db/client';
 import { crewMember, siteRevision, user as userTable } from './db/schema';
 import { createSiteChatApp, type SiteChatConfig, type SiteChatFetch } from './site-chat';
 import { createDraftPreviewApp, createRevisionPreviewApp } from './site-preview';
-import { listDraftFiles, listDraftPaths, putDraftFile, snapshotDraft } from './site-store';
+import {
+  listDraftFiles,
+  listDraftPaths,
+  listMemberRevisions,
+  publishFeed,
+  putDraftFile,
+  revisionOwner,
+  snapshotDraft,
+} from './site-store';
 
 /**
  * site — the Personal-site authoring surface: the signed-in member's Draft
@@ -33,6 +41,11 @@ import { listDraftFiles, listDraftPaths, putDraftFile, snapshotDraft } from './s
  *   GET  /api/site/verifications/pending    Organiser: pending Revisions
  *   POST /api/site/verifications/:userId/verify   Organiser: live ← pending
  *   POST /api/site/verifications/:userId/reject   Organiser: clear pending only
+ *   GET  /api/site/feed                      Organiser: recent Publishes
+ *   GET  /api/site/members/:userId/revisions Organiser: a member's history
+ *   POST /api/site/members/:userId/rollback  Organiser: live ← an earlier Revision
+ *   POST /api/site/members/:userId/unpublish Organiser: trust reset
+ *   POST /api/site/members/:userId/release-slug   Organiser: free the name
  *
  * BUILD-FIRST (CONTEXT.md): a Draft exists independently of a slug — any
  * admitted member can build. First Publish requires a name, so the publish
@@ -50,6 +63,15 @@ import { listDraftFiles, listDraftPaths, putDraftFile, snapshotDraft } from './s
  * slug_verified_at ("live and advertised"); reject clears the pending pointer
  * ONLY — the member keeps name and Draft and returns to the editor. The
  * queue is fed by pending Revisions alone; claiming a slug enqueues nothing.
+ *
+ * Once instant publishing exists the Organiser's safety net is visibility +
+ * surgical response, all through the same lifecycle machine: the publish FEED
+ * (recent Publishes, image-added entries flagged), ROLLBACK (re-point live at
+ * an earlier Revision — the member's Draft is untouched), UNPUBLISH as trust
+ * reset (off the air AND slug_verified_at cleared, so the next Publish
+ * re-enters Verification), and the rare RELEASE-SLUG (frees a rude or
+ * squatted name; the Draft is kept and the static denylist is untouched —
+ * distinct from reject, which keeps the name).
  *
  * Every write goes through the store's gates (putDraftFile's file policy,
  * snapshotDraft's publish policy) — the routes only translate refusal codes
@@ -102,6 +124,33 @@ export interface PendingSiteVerificationView {
   /** When the member hit Publish (the pending Revision's creation instant). */
   publishRequestedAt: string;
 }
+
+/** One Publish as the Organiser's feed renders it, newest first. */
+export interface PublishFeedEntry {
+  revisionId: string;
+  userId: string;
+  /** displayUsername ?? username ?? displayName — one label, resolved here. */
+  memberLabel: string;
+  /** The member's CURRENT name — null after a release (the feed is history). */
+  slug: string | null;
+  publishedAt: string;
+  /** Image paths this Revision added over the member's previous one. */
+  imagesAdded: number;
+  isLive: boolean;
+  isPending: boolean;
+}
+
+/** One Revision in a member's history, as the Organiser's rollback picker renders it. */
+export interface MemberRevisionView {
+  revisionId: string;
+  createdAt: string;
+  fileCount: number;
+  isLive: boolean;
+  isPending: boolean;
+}
+
+/** How many recent Publishes the Organiser's feed returns. */
+const PUBLISH_FEED_LIMIT = 50;
 
 /** The member's own crew_member lifecycle slice, resolved from the session. */
 interface MemberSiteRow {
@@ -393,6 +442,13 @@ export function createSiteApp(deps: SiteDeps): Hono {
   // routes above.
   app.route('/verifications', createSiteVerificationApp(deps));
 
+  // The Organiser's post-verification safety net: the publish feed and the
+  // per-member controls (rollback / unpublish / release-slug). Each sub-app
+  // carries its own '*' Organiser gate under its own prefix, like
+  // /verifications, so no gate ever leaks onto the member routes.
+  app.route('/feed', createSitePublishFeedApp(deps));
+  app.route('/members', createSiteMemberControlsApp(deps));
+
   // The AI chat that edits the Draft + the prompt coach. Session-gated inside
   // the sub-app; every model edit re-enters putDraftFile's policy gate, so
   // chat can never write what a member couldn't.
@@ -412,16 +468,13 @@ export function createSiteApp(deps: SiteDeps): Hono {
 export type SiteApp = ReturnType<typeof createSiteApp>;
 
 /**
- * The Organiser-only Verification sub-app. Same guard as organiser.ts: a
- * valid session whose crew_member carries the Organiser flag; every other
- * caller is refused with 403. This is VERIFICATION of a Personal site —
- * the Organiser reviews the frozen PENDING Revision (name and content
- * together, in the sandboxed Revision preview), never the live Draft.
+ * The Organiser gate every Organiser-facing site sub-app mounts on '*'. Same
+ * guard as organiser.ts: a valid session whose crew_member carries the
+ * Organiser flag; every other caller — anonymous or member — is refused with
+ * 403 (never a 401 that would confirm the surface exists to probe).
  */
-function createSiteVerificationApp(deps: SiteDeps): Hono {
-  const app = new Hono();
-
-  app.use('*', async (c, next) => {
+function organiserGate(deps: Pick<SiteDeps, 'auth' | 'db'>): MiddlewareHandler {
+  return async (c, next) => {
     const authed = await deps.auth.api.getSession({ headers: c.req.raw.headers });
     const userId = authed?.user.id;
     if (userId) {
@@ -437,21 +490,37 @@ function createSiteVerificationApp(deps: SiteDeps): Hono {
       }
     }
     return c.json({ ok: false, error: 'forbidden', message: 'Organisers only.' }, 403);
-  });
+  };
+}
+
+/** A member's lifecycle slice by Better Auth user id (the Organiser route param). */
+async function memberLifecycleByUserId(db: Database, userId: string) {
+  const rows = await db
+    .select({
+      id: crewMember.id,
+      slug: crewMember.slug,
+      pending_revision_id: crewMember.pending_revision_id,
+      live_revision_id: crewMember.live_revision_id,
+    })
+    .from(crewMember)
+    .where(eq(crewMember.user_id, userId))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * The Organiser-only Verification sub-app. This is VERIFICATION of a Personal
+ * site — the Organiser reviews the frozen PENDING Revision (name and content
+ * together, in the sandboxed Revision preview), never the live Draft.
+ */
+function createSiteVerificationApp(deps: SiteDeps): Hono {
+  const app = new Hono();
+
+  app.use('*', organiserGate(deps));
 
   /** A member's lifecycle slice by Better Auth user id (the route param). */
-  async function memberByUserId(userId: string) {
-    const rows = await deps.db
-      .select({
-        id: crewMember.id,
-        slug: crewMember.slug,
-        pending_revision_id: crewMember.pending_revision_id,
-        live_revision_id: crewMember.live_revision_id,
-      })
-      .from(crewMember)
-      .where(eq(crewMember.user_id, userId))
-      .limit(1);
-    return rows[0] ?? null;
+  function memberByUserId(userId: string) {
+    return memberLifecycleByUserId(deps.db, userId);
   }
 
   // Every member with a Revision awaiting Verification, oldest Publish first.
@@ -545,6 +614,185 @@ function createSiteVerificationApp(deps: SiteDeps): Hono {
     await deps.db
       .update(crewMember)
       .set({ pending_revision_id: null, updated_at: new Date() })
+      .where(eq(crewMember.id, member.id));
+    return c.json({ ok: true }, 200);
+  });
+
+  return app;
+}
+
+/**
+ * The Organiser's publish feed: recent Publishes across every member, newest
+ * first, with a live link and the "+N images" attention flag (images arrive
+ * by upload and are the riskiest class of change — the diff against the
+ * member's previous Revision points the Organiser's eye at them). Revisions
+ * are immutable, so the feed is also the audit trail: entries survive
+ * rollbacks, unpublishes, and released names.
+ */
+function createSitePublishFeedApp(deps: SiteDeps): Hono {
+  const app = new Hono();
+
+  app.use('*', organiserGate(deps));
+
+  app.get('/', async (c) => {
+    const rows = await publishFeed(deps.db, PUBLISH_FEED_LIMIT);
+    const feed: PublishFeedEntry[] = rows.map((r) => ({
+      revisionId: r.revisionId,
+      userId: r.userId,
+      memberLabel: r.displayUsername ?? r.username ?? r.displayName,
+      slug: r.slug,
+      publishedAt: r.publishedAt.toISOString(),
+      imagesAdded: r.imagesAdded,
+      isLive: r.isLive,
+      isPending: r.isPending,
+    }));
+    return c.json({ ok: true, feed }, 200);
+  });
+
+  return app;
+}
+
+/** Shape of a Postgres uuid — checked before querying so a malformed Revision
+ * id in a rollback body reads as not-found rather than a database cast error. */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** POST /members/:userId/rollback body: which of the member's Revisions goes live. */
+const RollbackBody = z.object({
+  revisionId: z.string(),
+});
+
+/**
+ * The Organiser's per-member post-verification controls, all decided by the
+ * shared lifecycle machine (409 + the machine's reason when a state refuses):
+ *
+ *   rollback      live ← an earlier Revision of the member's OWN history.
+ *                 The Draft is untouched; no-cache serving means visitors see
+ *                 the old content on the very next request.
+ *   unpublish     the trust reset: the site comes off the air (placeholder
+ *                 served) AND slug_verified_at is cleared, so the member's
+ *                 next Publish re-enters Verification. The name and the whole
+ *                 Draft are kept — the stamp keeps its exact meaning ("live
+ *                 and advertised") and the public Crew list stays correct
+ *                 with no extra flag.
+ *   release-slug  the rare action that frees a rude or squatted name: slug,
+ *                 claimed/verified stamps, and both Revision pointers are all
+ *                 cleared (back to unclaimed). The Draft is kept, and the
+ *                 static reserved denylist is untouched — anyone may claim
+ *                 the freed name. Distinct from reject, which keeps the name.
+ */
+function createSiteMemberControlsApp(deps: SiteDeps): Hono {
+  const app = new Hono();
+
+  app.use('*', organiserGate(deps));
+
+  const noSuchMember = (c: Context) =>
+    c.json({ ok: false, error: 'not_found', message: 'No such member.' }, 404);
+
+  // The member's whole Revision history, newest first — the rollback picker.
+  app.get('/:userId/revisions', async (c) => {
+    const member = await memberLifecycleByUserId(deps.db, c.req.param('userId'));
+    if (!member) return noSuchMember(c);
+
+    const rows = await listMemberRevisions(deps.db, member.id);
+    const revisions: MemberRevisionView[] = rows.map((r) => ({
+      revisionId: r.id,
+      createdAt: r.created_at.toISOString(),
+      fileCount: r.fileCount,
+      isLive: r.id === member.live_revision_id,
+      isPending: r.id === member.pending_revision_id,
+    }));
+    return c.json({ ok: true, revisions }, 200);
+  });
+
+  // Rollback: re-point live at an earlier Revision. Only meaningful while
+  // live (409 not_live otherwise), and only within the member's OWN history —
+  // a Revision id that is malformed, unknown, or another member's all read as
+  // the same 404, so the route never confirms foreign Revision ids exist.
+  app.post('/:userId/rollback', async (c) => {
+    const member = await memberLifecycleByUserId(deps.db, c.req.param('userId'));
+    if (!member) return noSuchMember(c);
+
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'bad_request', message: 'Invalid JSON.' }, 400);
+    }
+    const parsed = RollbackBody.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'bad_request', message: 'revisionId is required.' }, 400);
+    }
+
+    const decision = decideSiteAction(deriveSiteState(member), 'rollback');
+    if (!decision.allowed) {
+      return c.json(
+        { ok: false, error: decision.reason, message: 'This member has no live site.' },
+        409,
+      );
+    }
+
+    const revisionId = parsed.data.revisionId;
+    const owner = UUID_PATTERN.test(revisionId) ? await revisionOwner(deps.db, revisionId) : null;
+    if (owner !== member.id) {
+      return c.json(
+        { ok: false, error: 'not_found', message: 'No such Revision for this member.' },
+        404,
+      );
+    }
+
+    await deps.db
+      .update(crewMember)
+      .set({ live_revision_id: revisionId, updated_at: new Date() })
+      .where(eq(crewMember.id, member.id));
+    return c.json({ ok: true }, 200);
+  });
+
+  // Unpublish: the trust reset. Off the air AND the verified stamp cleared —
+  // the next Publish re-enters Verification. Name and Draft are kept.
+  app.post('/:userId/unpublish', async (c) => {
+    const member = await memberLifecycleByUserId(deps.db, c.req.param('userId'));
+    if (!member) return noSuchMember(c);
+
+    const decision = decideSiteAction(deriveSiteState(member), 'unpublish');
+    if (!decision.allowed) {
+      return c.json(
+        { ok: false, error: decision.reason, message: 'This member has no live site.' },
+        409,
+      );
+    }
+
+    await deps.db
+      .update(crewMember)
+      .set({ live_revision_id: null, slug_verified_at: null, updated_at: new Date() })
+      .where(eq(crewMember.id, member.id));
+    return c.json({ ok: true }, 200);
+  });
+
+  // Release-slug: free the name, keep the Draft. Everything the claim and the
+  // lifecycle ever stamped is cleared; the subdomain falls back to the neutral
+  // placeholder and the freed name becomes claimable by anyone.
+  app.post('/:userId/release-slug', async (c) => {
+    const member = await memberLifecycleByUserId(deps.db, c.req.param('userId'));
+    if (!member) return noSuchMember(c);
+
+    const decision = decideSiteAction(deriveSiteState(member), 'release_slug');
+    if (!decision.allowed) {
+      return c.json(
+        { ok: false, error: decision.reason, message: 'This member has no name to release.' },
+        409,
+      );
+    }
+
+    await deps.db
+      .update(crewMember)
+      .set({
+        slug: null,
+        slug_claimed_at: null,
+        slug_verified_at: null,
+        pending_revision_id: null,
+        live_revision_id: null,
+        updated_at: new Date(),
+      })
       .where(eq(crewMember.id, member.id));
     return c.json({ ok: true }, 200);
   });

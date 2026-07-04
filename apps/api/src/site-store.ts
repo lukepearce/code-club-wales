@@ -1,13 +1,20 @@
 import {
+  isImagePath,
   validatePublish,
   validateSiteWrite,
   type SiteFileKind,
   type SitePublishErrorCode,
   type SiteWriteErrorCode,
 } from '@codeclub/shared';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { Database } from './db/client';
-import { crewMember, siteDraftFile, siteRevision, siteRevisionFile } from './db/schema';
+import {
+  crewMember,
+  siteDraftFile,
+  siteRevision,
+  siteRevisionFile,
+  user as userTable,
+} from './db/schema';
 
 /**
  * site-store — ALL Personal-site data access: Draft files, Revision snapshots,
@@ -212,4 +219,186 @@ export async function revisionFileContent(
     .where(and(eq(siteRevisionFile.revision_id, revisionId), eq(siteRevisionFile.path, path)))
     .limit(1);
   return rows[0]?.content ?? null;
+}
+
+/** One Publish as the Organiser's feed reads it (newest first). */
+export interface PublishFeedRow {
+  revisionId: string;
+  userId: string;
+  username: string | null;
+  displayUsername: string | null;
+  displayName: string;
+  /** The member's CURRENT slug — null after a release (the feed is history). */
+  slug: string | null;
+  publishedAt: Date;
+  /**
+   * Image paths present in this Revision but NOT in the member's previous one
+   * (previous by creation order, regardless of what is live). The Organiser's
+   * attention flag: images arrive by upload and are the riskiest class of
+   * change, so a Publish that introduced any is called out in the feed.
+   */
+  imagesAdded: number;
+  isLive: boolean;
+  isPending: boolean;
+}
+
+/**
+ * The Organiser's publish feed: the most recent Revisions across every member,
+ * newest first, each carrying its owner's name fields, current lifecycle
+ * pointers, and the images-added diff against that member's previous Revision.
+ * Revisions are immutable and never deleted, so this doubles as the audit
+ * trail — entries survive rollbacks, unpublishes, and released names.
+ */
+export async function publishFeed(db: Database, limit: number): Promise<PublishFeedRow[]> {
+  const recent = await db
+    .select({
+      revisionId: siteRevision.id,
+      crewMemberId: siteRevision.crew_member_id,
+      publishedAt: siteRevision.created_at,
+      userId: crewMember.user_id,
+      username: userTable.username,
+      displayUsername: userTable.displayUsername,
+      displayName: crewMember.display_name,
+      slug: crewMember.slug,
+      liveRevisionId: crewMember.live_revision_id,
+      pendingRevisionId: crewMember.pending_revision_id,
+    })
+    .from(siteRevision)
+    .innerJoin(crewMember, eq(crewMember.id, siteRevision.crew_member_id))
+    .innerJoin(userTable, eq(userTable.id, crewMember.user_id))
+    .orderBy(desc(siteRevision.created_at), desc(siteRevision.id))
+    .limit(limit);
+  if (recent.length === 0) return [];
+
+  // Every involved member's Revisions in creation order, to find each feed
+  // entry's PREDECESSOR — "previous" means previous Publish, never whichever
+  // Revision happens to be live after a rollback.
+  const memberIds = [...new Set(recent.map((r) => r.crewMemberId))];
+  const ordered = await db
+    .select({ id: siteRevision.id, crewMemberId: siteRevision.crew_member_id })
+    .from(siteRevision)
+    .where(inArray(siteRevision.crew_member_id, memberIds))
+    .orderBy(asc(siteRevision.created_at), asc(siteRevision.id));
+  const previousOf = new Map<string, string>();
+  const lastSeen = new Map<string, string>();
+  for (const row of ordered) {
+    const prev = lastSeen.get(row.crewMemberId);
+    if (prev != null) previousOf.set(row.id, prev);
+    lastSeen.set(row.crewMemberId, row.id);
+  }
+
+  // Image paths for the feed Revisions and their predecessors — paths only,
+  // never the bytes; the diff is a set difference of names.
+  const wanted = new Set<string>(recent.map((r) => r.revisionId));
+  for (const r of recent) {
+    const prev = previousOf.get(r.revisionId);
+    if (prev != null) wanted.add(prev);
+  }
+  const files = await db
+    .select({ revisionId: siteRevisionFile.revision_id, path: siteRevisionFile.path })
+    .from(siteRevisionFile)
+    .where(inArray(siteRevisionFile.revision_id, [...wanted]));
+  const imagesByRevision = new Map<string, Set<string>>();
+  for (const file of files) {
+    if (!isImagePath(file.path)) continue;
+    const set = imagesByRevision.get(file.revisionId) ?? new Set<string>();
+    set.add(file.path);
+    imagesByRevision.set(file.revisionId, set);
+  }
+
+  const EMPTY: ReadonlySet<string> = new Set();
+  return recent.map((r) => {
+    const images = imagesByRevision.get(r.revisionId) ?? EMPTY;
+    const prevId = previousOf.get(r.revisionId);
+    const prevImages = (prevId != null ? imagesByRevision.get(prevId) : undefined) ?? EMPTY;
+    let imagesAdded = 0;
+    for (const path of images) {
+      if (!prevImages.has(path)) imagesAdded += 1;
+    }
+    return {
+      revisionId: r.revisionId,
+      userId: r.userId,
+      username: r.username,
+      displayUsername: r.displayUsername,
+      displayName: r.displayName,
+      slug: r.slug,
+      publishedAt: r.publishedAt,
+      imagesAdded,
+      isLive: r.liveRevisionId === r.revisionId,
+      isPending: r.pendingRevisionId === r.revisionId,
+    };
+  });
+}
+
+/** One Revision in a member's history, as the rollback picker reads it. */
+export interface MemberRevisionRow {
+  id: string;
+  created_at: Date;
+  fileCount: number;
+}
+
+/**
+ * One member's whole Revision history, newest first — the Organiser's rollback
+ * picker. Counts files per Revision (a cheap size cue) but never loads bytes;
+ * content review goes through the Revision preview.
+ */
+export async function listMemberRevisions(
+  db: Database,
+  crewMemberId: string,
+): Promise<MemberRevisionRow[]> {
+  return db
+    .select({
+      id: siteRevision.id,
+      created_at: siteRevision.created_at,
+      fileCount: sql<number>`count(${siteRevisionFile.path})::int`,
+    })
+    .from(siteRevision)
+    .leftJoin(siteRevisionFile, eq(siteRevisionFile.revision_id, siteRevision.id))
+    .where(eq(siteRevision.crew_member_id, crewMemberId))
+    .groupBy(siteRevision.id, siteRevision.created_at)
+    .orderBy(desc(siteRevision.created_at), desc(siteRevision.id));
+}
+
+/**
+ * The crew_member id a Revision belongs to, or null when no such Revision
+ * exists. The rollback route's ownership check — an Organiser can only ever
+ * re-point a member's live site at that member's OWN history. `revisionId`
+ * must already be uuid-shaped (the route guards before querying).
+ */
+export async function revisionOwner(db: Database, revisionId: string): Promise<string | null> {
+  const rows = await db
+    .select({ crew_member_id: siteRevision.crew_member_id })
+    .from(siteRevision)
+    .where(eq(siteRevision.id, revisionId))
+    .limit(1);
+  return rows[0]?.crew_member_id ?? null;
+}
+
+/** One live member as the public Crew list advertises them. */
+export interface LiveCrewRow {
+  displayName: string;
+  slug: string;
+}
+
+/**
+ * The public Crew list: ONLY members whose site is live AND advertised
+ * (slug_verified_at stamped and a live Revision on the air — the lifecycle
+ * keeps the two consistent, and both are checked so a drifted row can never
+ * advertise a dark site). Nothing not-live is ever listed: building, awaiting
+ * Verification, unpublished, and released members all drop out here.
+ */
+export async function listLiveCrew(db: Database): Promise<LiveCrewRow[]> {
+  const rows = await db
+    .select({ displayName: crewMember.display_name, slug: crewMember.slug })
+    .from(crewMember)
+    .where(
+      and(
+        isNotNull(crewMember.slug),
+        isNotNull(crewMember.slug_verified_at),
+        isNotNull(crewMember.live_revision_id),
+      ),
+    )
+    .orderBy(asc(crewMember.slug));
+  // Non-null by the isNotNull filter; the fallback keeps the type honest.
+  return rows.map((r) => ({ displayName: r.displayName, slug: r.slug ?? '' }));
 }

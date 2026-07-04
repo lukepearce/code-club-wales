@@ -364,6 +364,122 @@ export function rejectPersonalSite(userId: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Organiser post-verification controls — the safety net once instant
+// publishing exists: the publish feed (visibility), rollback (surgical),
+// unpublish (trust reset: the next Publish re-enters Verification), and the
+// rare release-slug (frees the name, keeps the member's Draft).
+// ---------------------------------------------------------------------------
+
+/** One Publish as the Organiser's feed renders it, newest first. */
+export interface PublishFeedEntry {
+  revisionId: string;
+  userId: string;
+  memberLabel: string;
+  /** The member's CURRENT name — null after a release (the feed is history). */
+  slug: string | null;
+  publishedAt: string;
+  /** Image paths this Revision added over the member's previous one. */
+  imagesAdded: number;
+  isLive: boolean;
+  isPending: boolean;
+}
+
+/** TanStack Query key for the Organiser's publish feed. */
+export const PUBLISH_FEED_QUERY_KEY = ['organiser', 'feed'] as const;
+
+/** GET /api/site/feed. Throws OrganiserForbiddenError on 401/403. */
+export async function fetchPublishFeed(): Promise<PublishFeedEntry[]> {
+  const res = await fetch(`${API_URL}/api/site/feed`, {
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new OrganiserForbiddenError();
+  }
+  if (!res.ok) {
+    throw new Error('Could not load the publish feed.');
+  }
+  const body = (await res.json()) as { ok: true; feed: PublishFeedEntry[] };
+  return body.feed;
+}
+
+/** One Revision in a member's history, as the rollback picker renders it. */
+export interface MemberRevision {
+  revisionId: string;
+  createdAt: string;
+  fileCount: number;
+  isLive: boolean;
+  isPending: boolean;
+}
+
+/** TanStack Query key for one member's Revision history. */
+export function memberRevisionsQueryKey(userId: string) {
+  return ['organiser', 'revisions', userId] as const;
+}
+
+/** GET /api/site/members/:id/revisions. Throws OrganiserForbiddenError on 401/403. */
+export async function fetchMemberRevisions(userId: string): Promise<MemberRevision[]> {
+  const res = await fetch(`${API_URL}/api/site/members/${encodeURIComponent(userId)}/revisions`, {
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new OrganiserForbiddenError();
+  }
+  if (!res.ok) {
+    throw new Error("Could not load the member's Revisions.");
+  }
+  const body = (await res.json()) as { ok: true; revisions: MemberRevision[] };
+  return body.revisions;
+}
+
+async function memberSiteAction(
+  userId: string,
+  action: 'rollback' | 'unpublish' | 'release-slug',
+  body?: Record<string, unknown>,
+): Promise<void> {
+  const res = await fetch(`${API_URL}/api/site/members/${encodeURIComponent(userId)}/${action}`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new OrganiserForbiddenError();
+  }
+  if (!res.ok) {
+    const parsed = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(parsed?.message ?? `Could not ${action} this Personal site.`);
+  }
+}
+
+/**
+ * POST /api/site/members/:id/rollback — re-point the live site at an earlier
+ * Revision of the member's own history. Their Draft is untouched.
+ */
+export function rollbackMemberSite(input: { userId: string; revisionId: string }): Promise<void> {
+  return memberSiteAction(input.userId, 'rollback', { revisionId: input.revisionId });
+}
+
+/**
+ * POST /api/site/members/:id/unpublish — the trust reset: the site comes off
+ * the air (placeholder served) AND the verified stamp is cleared, so the
+ * member's next Publish re-enters Verification. Name and Draft are kept.
+ */
+export function unpublishMemberSite(userId: string): Promise<void> {
+  return memberSiteAction(userId, 'unpublish');
+}
+
+/**
+ * POST /api/site/members/:id/release-slug — the rare action that frees a rude
+ * or squatted name. The member returns to unclaimed with their Draft intact;
+ * the freed name becomes claimable by anyone (the static denylist is untouched).
+ */
+export function releaseMemberSlug(userId: string): Promise<void> {
+  return memberSiteAction(userId, 'release-slug');
+}
+
+// ---------------------------------------------------------------------------
 // Personal-site Draft — the signed-in member's private working copy
 // (session-gated; the API only ever resolves the CALLER's own Draft, so no
 // member id travels in these calls). The sandboxed preview is not fetched

@@ -1016,6 +1016,34 @@ body {
   background: #fff;
 }
 
+/* --- Organiser: post-verification controls (feed + manage panel) --------- */
+
+.site-controls {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow:
+    0 1px 0 rgba(28, 33, 81, 0.04),
+    0 10px 28px -10px rgba(28, 33, 81, 0.12);
+  padding: 14px;
+  margin: 0 0 1rem;
+}
+
+.site-controls-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.site-controls > p.muted {
+  font-size: 13px;
+  margin: 10px 0;
+}
+
 /* --- Footer ------------------------------------------------------------- */
 
 .app-foot {

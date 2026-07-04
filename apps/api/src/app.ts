@@ -13,6 +13,7 @@ import type { ResetInput, ResetResult } from './reset';
 import { createSiteApp } from './site';
 import type { SiteChatConfig, SiteChatFetch } from './site-chat';
 import { createSiteServingMiddleware } from './site-serving';
+import { listLiveCrew } from './site-store';
 import { createSlugApp } from './slug';
 
 export interface AppConfig {
@@ -120,6 +121,16 @@ export function createApp(config: AppConfig) {
   );
 
   app.get('/health', (c) => c.json({ status: 'ok' }, 200));
+
+  // Public Crew list: the members whose Personal site is live AND advertised
+  // (slug_verified_at + live_revision_id — the store checks both). This is the
+  // landing page's FUTURE data source; the static site (apps/web) is not wired
+  // to it in this PRD. Display name + slug only — nothing else about a member
+  // is ever public, and nothing not-live is ever advertised.
+  app.get('/api/crew', async (c) => {
+    const crew = await listLiveCrew(config.db);
+    return c.json({ ok: true, crew }, 200);
+  });
 
   // Public "request an account" endpoint. Inert by design: it creates a PENDING
   // crew_member and never mints a session (the Organiser admits later).

@@ -28,6 +28,7 @@ import {
 } from './lib/api';
 import { personalSiteHost, slugReason } from './lib/personal-site';
 import { Turnstile } from './lib/turnstile';
+import { PublishFeedSection } from './organiser-sites';
 
 /**
  * "Continue with Google" — shared by the sign-in and join surfaces. One button
@@ -965,6 +966,8 @@ export function OrganiserPage() {
       )}
 
       <VerificationSection />
+
+      <PublishFeedSection />
     </section>
   );
 }
