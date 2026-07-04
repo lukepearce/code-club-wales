@@ -1,3 +1,9 @@
+import {
+  IMAGE_EXTENSIONS,
+  MAX_IMAGE_FILE_BYTES,
+  MAX_SITE_FILE_COUNT,
+  validateSitePath,
+} from '@codeclub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Prism from 'prismjs';
 import 'prismjs/themes/prism.css';
@@ -10,6 +16,7 @@ import {
   freshStartSiteChat,
   sendSiteChatMessage,
   SITE_CHAT_QUERY_KEY,
+  uploadDraftImage,
   type DraftFile,
   type SiteChatCoach,
   type SiteChatMessage,
@@ -59,11 +66,116 @@ function formatBytes(bytes: number): string {
 }
 
 /**
+ * The preview URL for one Draft file — images in the file list and code panel
+ * are shown straight from the sandboxed preview surface. The nonce only busts
+ * the browser cache after an upload/edit; the API ignores the query string.
+ */
+function previewSrc(path: string, nonce: number): string {
+  return `${API_URL}/api/site/preview/${encodeURIComponent(path)}?v=${nonce}`;
+}
+
+/** The picker filter, straight from the shared policy's raster allowlist. */
+const IMAGE_ACCEPT = [...IMAGE_EXTENSIONS].map((ext) => `.${ext}`).join(',');
+
+/**
+ * Translate the site-file-policy's machine-readable refusal codes into
+ * kid-friendly copy. First matching code wins — one clear sentence beats a
+ * list. Shared between the client-side pre-check and the server's 422, so a
+ * refusal reads the same whichever side caught it.
+ */
+function friendlyUploadMessage(reasons: readonly string[], fallback?: string): string {
+  if (reasons.includes('unsupported_extension')) {
+    return 'Images only — png, jpg, jpeg, gif, or webp.';
+  }
+  if (reasons.includes('file_too_large')) {
+    return `That image is too big — ${MAX_IMAGE_FILE_BYTES / (1024 * 1024)} MB is the limit.`;
+  }
+  if (reasons.includes('too_many_files')) {
+    return `Your site already has ${MAX_SITE_FILE_COUNT} files — the maximum. Ask the coach to tidy up first.`;
+  }
+  if (reasons.includes('site_too_large')) {
+    return 'Your site is out of space — try a smaller image.';
+  }
+  if (
+    reasons.includes('invalid_format') ||
+    reasons.includes('has_directory') ||
+    reasons.includes('too_long')
+  ) {
+    return 'Rename the file to something simple like my-photo.png — lowercase letters, numbers, dashes and underscores.';
+  }
+  return fallback ?? 'That image could not be uploaded. Try again.';
+}
+
+/**
+ * The image-upload control on the file list. Images are upload-only (never
+ * AI-editable): the picker is pre-checked here with the SHARED policy —
+ * extension allowlist and size cap — for instant friendly errors, then the
+ * bytes go up raw. The API's policy gate stays authoritative, so a bypassed
+ * pre-check changes nothing; its refusal reasons land in the same copy.
+ */
+function ImageUpload({ onUploaded }: { onUploaded: () => void }) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const upload = useMutation({
+    mutationFn: uploadDraftImage,
+    onSuccess: (result) => {
+      if (result.ok) {
+        setNotice(null);
+        onUploaded();
+      } else {
+        setNotice(friendlyUploadMessage(result.reasons ?? [], result.message));
+      }
+    },
+  });
+
+  function handleChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    // Reset so re-picking the same file (after a rename/fix) fires again.
+    event.target.value = '';
+    if (!file) return;
+
+    const validated = validateSitePath(file.name);
+    if (!validated.ok) {
+      setNotice(friendlyUploadMessage(validated.errors));
+      return;
+    }
+    if (validated.kind !== 'image') {
+      setNotice(friendlyUploadMessage(['unsupported_extension']));
+      return;
+    }
+    if (file.size > MAX_IMAGE_FILE_BYTES) {
+      setNotice(friendlyUploadMessage(['file_too_large']));
+      return;
+    }
+    setNotice(null);
+    upload.mutate({ path: validated.value, bytes: file });
+  }
+
+  return (
+    <>
+      <input
+        ref={inputRef}
+        type="file"
+        accept={IMAGE_ACCEPT}
+        onChange={handleChange}
+        hidden
+        aria-hidden="true"
+        tabIndex={-1}
+      />
+      <button type="button" onClick={() => inputRef.current?.click()} disabled={upload.isPending}>
+        {upload.isPending ? 'Uploading…' : 'Upload image'}
+      </button>
+      {notice && <p className="site-upload-notice">{notice}</p>}
+    </>
+  );
+}
+
+/**
  * The read-only code view. Highlighting runs through Prism on the already-
  * fetched contents; the output is Prism's own markup, so the only HTML
  * injected is what the highlighter generates from escaped source text.
  */
-function CodeView({ file }: { file: DraftFile }) {
+function CodeView({ file, previewNonce }: { file: DraftFile; previewNonce: number }) {
   const language = prismLanguageFor(file.path);
   const highlighted = useMemo(() => {
     if (file.content == null || language == null) return null;
@@ -74,12 +186,13 @@ function CodeView({ file }: { file: DraftFile }) {
 
   if (file.kind === 'image') {
     return (
-      <div className="site-code-empty">
-        <p>
-          <strong>{file.path}</strong> is an image ({formatBytes(file.bytes)}). You can see it in
-          the preview wherever your pages use it.
-        </p>
-      </div>
+      <figure className="site-code-image">
+        <img src={previewSrc(file.path, previewNonce)} alt={file.path} />
+        <figcaption>
+          <strong>{file.path}</strong> ({formatBytes(file.bytes)}) — put it on a page with{' '}
+          <code>{`<img src="${file.path}">`}</code>
+        </figcaption>
+      </figure>
     );
   }
 
@@ -357,6 +470,7 @@ export function MySitePage() {
           <aside className="site-panel site-files">
             <div className="site-panel-head">
               <span className="site-panel-label">Files</span>
+              <ImageUpload onUploaded={refresh} />
             </div>
             <ul className="site-file-list">
               {files.map((file) => (
@@ -370,7 +484,16 @@ export function MySitePage() {
                     }
                     onClick={() => setSelectedPath(file.path)}
                   >
-                    <span className="site-file-name">{file.path}</span>
+                    <span className="site-file-name">
+                      {file.kind === 'image' && (
+                        <img
+                          className="site-file-thumb"
+                          src={previewSrc(file.path, previewNonce)}
+                          alt=""
+                        />
+                      )}
+                      {file.path}
+                    </span>
                     <span className="site-file-size">{formatBytes(file.bytes)}</span>
                   </button>
                 </li>
@@ -383,7 +506,7 @@ export function MySitePage() {
               <span className="site-panel-label">{selected ? selected.path : 'Code'}</span>
               <span className="site-panel-note">read-only</span>
             </div>
-            {selected && <CodeView file={selected} />}
+            {selected && <CodeView file={selected} previewNonce={previewNonce} />}
           </div>
 
           <SitePreview onRefresh={refresh} nonce={previewNonce} />
