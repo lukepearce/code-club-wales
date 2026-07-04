@@ -15,6 +15,7 @@ import {
 import type { GrillConfig, GrillFetch } from '../src/grill';
 import { joinCrew, type JoinInput, type JoinResult } from '../src/join';
 import { resetPassword, type ResetInput, type ResetResult } from '../src/reset';
+import type { SiteChatConfig, SiteChatFetch } from '../src/site-chat';
 
 // Pinned to Railway's Postgres add-on major.
 const POSTGRES_IMAGE = 'postgres:16';
@@ -68,6 +69,38 @@ const defaultGrillFetch: GrillFetch = () =>
     text: () => Promise.resolve(''),
   });
 
+/**
+ * Default site-chat provider config for tests (a key so the coach isn't 503;
+ * limits mirror the env defaults). Site-chat tests override the limits with
+ * tiny values to exercise the burst/daily budgets without 60 requests.
+ */
+const DEFAULT_SITE_CHAT_CONFIG: SiteChatConfig = {
+  apiKey: 'test-site-chat-key',
+  baseUrl: 'https://site-chat.test/api/v1',
+  model: 'test-site-chat-model',
+  maxOutputTokens: 8000,
+  burstLimit: 10,
+  burstWindowMinutes: 5,
+  dailyLimit: 60,
+};
+
+/**
+ * Default stub for the site-chat engine's injected upstream fetch: a canned,
+ * well-formed contract turn (no edits), so a test that doesn't care about the
+ * AI can still hit the endpoint. Site-chat tests pass their own
+ * `siteChatFetch` to capture the request and script the response.
+ */
+const defaultSiteChatFetch: SiteChatFetch = () =>
+  Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () =>
+      Promise.resolve({
+        choices: [{ message: { content: '{"reply":"Canned site-chat reply.","edits":[]}' } }],
+      }),
+    text: () => Promise.resolve(''),
+  });
+
 export interface TestHarness {
   /** Drizzle db bound to the ephemeral container (full schema). */
   db: Database;
@@ -97,6 +130,12 @@ export interface TestHarness {
   resetWindowByUsername: (username: string) => Promise<Date | null>;
   /** Resolve a Better Auth user id from a username (for route params in tests). */
   userIdByUsername: (username: string) => Promise<string>;
+  /**
+   * Resolve a crew_member.id (the domain uuid, NOT the Better Auth user id)
+   * from a username — for seeding rows that FK crew_member directly (site
+   * Drafts/Revisions, lesson progress) without walking the join by hand.
+   */
+  crewMemberIdByUsername: (username: string) => Promise<string>;
   /** Raw connection string, e.g. for opening a second client in a test. */
   connectionString: string;
   /** The started Testcontainers Postgres container. */
@@ -127,6 +166,18 @@ export interface TestHarnessOptions {
   grillFetch?: GrillFetch;
   /** Override the grill provider config (e.g. an empty apiKey to force 503). */
   grillConfig?: Partial<GrillConfig>;
+  /**
+   * Stub for the site-chat engine's injected upstream fetch. Defaults to a
+   * canned no-edit turn. Site-chat tests override this to capture the outgoing
+   * request (system prompt, Draft context, caps) and script the structured
+   * response (edits, clarifying question, malformed output, upstream error).
+   */
+  siteChatFetch?: SiteChatFetch;
+  /**
+   * Override the site-chat config: an empty apiKey to force 503, or tiny
+   * burst/daily limits to exercise the turn budget.
+   */
+  siteChatConfig?: Partial<SiteChatConfig>;
 }
 
 /**
@@ -175,7 +226,8 @@ export async function setupTestApp(options: TestHarnessOptions = {}): Promise<Te
   const completeGoogle = (input: CompleteGoogleJoinInput): Promise<CompleteGoogleJoinResult> =>
     completeGoogleJoin({ db, organiserUsernames }, input);
 
-  const setEmailFn = (input: SetEmailInput): Promise<SetEmailResult> => setEmail({ db, auth }, input);
+  const setEmailFn = (input: SetEmailInput): Promise<SetEmailResult> =>
+    setEmail({ db, auth }, input);
 
   const app = createApp({
     auth,
@@ -188,6 +240,10 @@ export async function setupTestApp(options: TestHarnessOptions = {}): Promise<Te
     grill: {
       config: { ...DEFAULT_GRILL_CONFIG, ...options.grillConfig },
       fetch: options.grillFetch ?? defaultGrillFetch,
+    },
+    siteChat: {
+      config: { ...DEFAULT_SITE_CHAT_CONFIG, ...options.siteChatConfig },
+      fetch: options.siteChatFetch ?? defaultSiteChatFetch,
     },
   });
 
@@ -219,6 +275,20 @@ export async function setupTestApp(options: TestHarnessOptions = {}): Promise<Te
     const found = rows[0];
     if (!found) {
       throw new Error(`userIdByUsername: no user with username "${username}"`);
+    }
+    return found.id;
+  };
+
+  const crewMemberIdByUsername = async (username: string): Promise<string> => {
+    const userId = await userIdByUsername(username);
+    const rows = await db
+      .select({ id: crewMember.id })
+      .from(crewMember)
+      .where(eq(crewMember.user_id, userId))
+      .limit(1);
+    const found = rows[0];
+    if (!found) {
+      throw new Error(`crewMemberIdByUsername: no crew member for username "${username}"`);
     }
     return found.id;
   };
@@ -259,6 +329,7 @@ export async function setupTestApp(options: TestHarnessOptions = {}): Promise<Te
     setResetWindowByUsername,
     resetWindowByUsername,
     userIdByUsername,
+    crewMemberIdByUsername,
     connectionString,
     container,
     teardown,

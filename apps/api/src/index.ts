@@ -52,6 +52,8 @@ async function main(): Promise<void> {
     // The AI-coach proxy: env-driven provider config + the platform fetch as the
     // upstream seam (tests inject a stub instead).
     grill: { config: env.grill, fetch: (url, init) => fetch(url, init) },
+    // The AI site-chat engine — same seam pattern, its own SITE_CHAT_* config.
+    siteChat: { config: env.siteChat, fetch: (url, init) => fetch(url, init) },
   });
 
   serve({ fetch: app.fetch, port: env.port }, (info) => {

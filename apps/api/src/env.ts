@@ -37,6 +37,24 @@ const RawEnv = z.object({
   // limited to uselessness — see CONTEXT.md).
   GRILL_BASE_URL: z.string().min(1).default('https://openrouter.ai/api/v1'),
   GRILL_MODEL: z.string().min(1).default('meta-llama/llama-3.3-70b-instruct:free'),
+  // The AI site-chat engine (POST /api/site/chat) — the grill pattern: key
+  // lives ONLY here, empty by default so a fresh clone (and every test) runs
+  // without one; the endpoint answers 503 until it is set. Falls back to
+  // OPENROUTER_API_KEY like grill.
+  SITE_CHAT_API_KEY: z.string().default(''),
+  // OpenAI-compatible base URL + model id. The default model is the free
+  // Llama id so a fresh clone never spends by surprise. HUMAN HANDOFF:
+  // deployment must set SITE_CHAT_MODEL to a PAID Sonnet-class id (issue #16
+  // infra pre-flight) — full-file edits are a harder task than grill's
+  // interviewing, and the :free tier is rate-limited to uselessness.
+  SITE_CHAT_BASE_URL: z.string().min(1).default('https://openrouter.ai/api/v1'),
+  SITE_CHAT_MODEL: z.string().min(1).default('meta-llama/llama-3.3-70b-instruct:free'),
+  // Per-turn output-token cap plus the burst/daily turn budgets — all
+  // env-tunable spend controls (CONTEXT.md "Personal-site authoring").
+  SITE_CHAT_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(8000),
+  SITE_CHAT_BURST_LIMIT: z.coerce.number().int().positive().default(10),
+  SITE_CHAT_BURST_WINDOW_MINUTES: z.coerce.number().int().positive().default(5),
+  SITE_CHAT_DAILY_LIMIT: z.coerce.number().int().positive().default(60),
 });
 
 export interface AppEnv {
@@ -50,6 +68,15 @@ export interface AppEnv {
   organiserUsernames: string[];
   turnstileSecret: string;
   grill: { apiKey: string; baseUrl: string; model: string };
+  siteChat: {
+    apiKey: string;
+    baseUrl: string;
+    model: string;
+    maxOutputTokens: number;
+    burstLimit: number;
+    burstWindowMinutes: number;
+    dailyLimit: number;
+  };
 }
 
 const splitList = (value: string): string[] =>
@@ -75,6 +102,16 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
       apiKey: parsed.GRILL_API_KEY || parsed.OPENROUTER_API_KEY,
       baseUrl: parsed.GRILL_BASE_URL,
       model: parsed.GRILL_MODEL,
+    },
+    siteChat: {
+      // SITE_CHAT_API_KEY wins; OPENROUTER_API_KEY is the documented fallback.
+      apiKey: parsed.SITE_CHAT_API_KEY || parsed.OPENROUTER_API_KEY,
+      baseUrl: parsed.SITE_CHAT_BASE_URL,
+      model: parsed.SITE_CHAT_MODEL,
+      maxOutputTokens: parsed.SITE_CHAT_MAX_OUTPUT_TOKENS,
+      burstLimit: parsed.SITE_CHAT_BURST_LIMIT,
+      burstWindowMinutes: parsed.SITE_CHAT_BURST_WINDOW_MINUTES,
+      dailyLimit: parsed.SITE_CHAT_DAILY_LIMIT,
     },
   };
 }

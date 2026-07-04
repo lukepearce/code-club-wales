@@ -10,6 +10,10 @@ import type { JoinInput, JoinResult } from './join';
 import { createLessonProgressApp } from './lesson-progress';
 import { createOrganiserApp } from './organiser';
 import type { ResetInput, ResetResult } from './reset';
+import { createSiteApp } from './site';
+import type { SiteChatConfig, SiteChatFetch } from './site-chat';
+import { createSiteServingMiddleware } from './site-serving';
+import { listLiveCrew } from './site-store';
 import { createSlugApp } from './slug';
 
 export interface AppConfig {
@@ -28,6 +32,8 @@ export interface AppConfig {
   setEmail: (input: SetEmailInput) => Promise<SetEmailResult>;
   /** The AI-coach proxy: provider config + the injected upstream fetch seam. */
   grill: { config: GrillConfig; fetch: GrillFetch };
+  /** The AI site-chat engine: provider/budget config + its own fetch seam. */
+  siteChat: { config: SiteChatConfig; fetch: SiteChatFetch };
 }
 
 const JoinBody = z.object({
@@ -88,7 +94,20 @@ function clientIp(c: Context): string | undefined {
  * its config so tests can mount it against an ephemeral auth/db.
  */
 export function createApp(config: AppConfig) {
-  const app = new Hono();
+  // Non-strict: '/x' and '/x/' match the same route. The sandboxed site
+  // preview depends on this — its iframe loads the DIRECTORY form
+  // (/api/site/preview/) so relative links inside a member's HTML resolve to
+  // sibling preview URLs, and a sub-app's own strict setting is lost when its
+  // routes merge into this app via app.route().
+  const app = new Hono({ strict: false });
+
+  // Personal-site wildcard serving. Mounted FIRST — before CORS and every API
+  // route — so a request whose Host is an unknown `<label>.codeclub.wales`
+  // subdomain is answered entirely here (live Revision file, or the neutral
+  // placeholder) and can never fall through to the API surface. Explicit hosts
+  // (the apex, www, my, api) and non-codeclub hosts (localhost, Railway
+  // internal) pass straight through.
+  app.use('*', createSiteServingMiddleware({ db: config.db }));
 
   app.use(
     '/api/*',
@@ -102,6 +121,16 @@ export function createApp(config: AppConfig) {
   );
 
   app.get('/health', (c) => c.json({ status: 'ok' }, 200));
+
+  // Public Crew list: the members whose Personal site is live AND advertised
+  // (slug_verified_at + live_revision_id — the store checks both). This is the
+  // landing page's FUTURE data source; the static site (apps/web) is not wired
+  // to it in this PRD. Display name + slug only — nothing else about a member
+  // is ever public, and nothing not-live is ever advertised.
+  app.get('/api/crew', async (c) => {
+    const crew = await listLiveCrew(config.db);
+    return c.json({ ok: true, crew }, 200);
+  });
 
   // Public "request an account" endpoint. Inert by design: it creates a PENDING
   // crew_member and never mints a session (the Organiser admits later).
@@ -307,12 +336,23 @@ export function createApp(config: AppConfig) {
   // non-Organisers).
   app.route('/api/organiser', createOrganiserApp({ auth: config.auth, db: config.db }));
 
-  // Personal-site slug surface: the signed-in member's claim + own-state read,
-  // and the Organiser-only Verification queue (verify / reject). Each audience is
-  // gated inside the sub-app — the member routes by a session, the Verification
-  // routes by the Organiser flag (403 for non-Organisers). Reuses auth + db from
-  // the config, so nothing new is threaded through AppConfig.
+  // Personal-site slug surface: the signed-in member's standalone "dibs on a
+  // name" claim. Instant and unreviewed — nothing enters any queue; the
+  // Verification queue lives under /api/site/verifications, fed by pending
+  // Revisions at first Publish. Reuses auth + db from the config, so nothing
+  // new is threaded through AppConfig.
   app.route('/api/slug', createSlugApp({ auth: config.auth, db: config.db }));
+
+  // Personal-site authoring surface: the signed-in member's own lifecycle
+  // state + Publish, their Draft (list/write + the sandboxed own-Draft
+  // preview), the AI chat + prompt coach, and the Organiser-gated Revision
+  // preview + Verification queue. Each audience is gated inside the sub-app;
+  // the chat's upstream fetch is injected via config.siteChat.fetch —
+  // production passes the platform fetch, tests a stub.
+  app.route(
+    '/api/site',
+    createSiteApp({ auth: config.auth, db: config.db, chat: config.siteChat }),
+  );
 
   // Lesson-progress surface: the signed-in member's per-lesson save/load +
   // one-shot legacy-localStorage migration. Session-gated inside the sub-app (a

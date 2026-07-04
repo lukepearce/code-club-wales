@@ -23,6 +23,7 @@ import { queryClient } from './lib/query';
 import { GrillMeLesson } from './lessons/grill-me';
 import { LessonsIndexPage } from './lessons/lessons-index';
 import { QuestionCardsLesson } from './lessons/question-cards';
+import { MySitePage } from './my-site';
 import {
   AccountPage,
   DashboardPage,
@@ -176,6 +177,9 @@ function RootLayout() {
                 <Link to="/lessons" activeProps={{ className: 'active' }}>
                   Lessons
                 </Link>
+                <Link to="/my-site" activeProps={{ className: 'active' }}>
+                  My Site
+                </Link>
                 <Link to="/account" activeProps={{ className: 'active' }}>
                   Settings
                 </Link>
@@ -283,6 +287,15 @@ const grillMeRoute = createRoute({
   component: GrillMeLesson,
 });
 
+// My Site — the member's window onto their Draft (file list, read-only code
+// view, sandboxed preview). Session-gated like the dashboard.
+const mySiteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/my-site',
+  beforeLoad: requireSession,
+  component: MySitePage,
+});
+
 const routeTree = rootRoute.addChildren([
   dashboardRoute,
   signinRoute,
@@ -294,6 +307,7 @@ const routeTree = rootRoute.addChildren([
   lessonsIndexRoute,
   questionCardsRoute,
   grillMeRoute,
+  mySiteRoute,
 ]);
 
 export const router = createRouter({

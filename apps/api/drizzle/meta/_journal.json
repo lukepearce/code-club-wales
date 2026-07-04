@@ -15,6 +15,34 @@
       "when": 1783111470148,
       "tag": "0001_wise_exiles",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1783166406555,
+      "tag": "0002_clever_black_bird",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1783168303610,
+      "tag": "0003_silly_slipstream",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1783169486496,
+      "tag": "0004_unusual_sentry",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1783171726072,
+      "tag": "0005_illegal_mojo",
+      "breakpoints": true
     }
   ]
 }

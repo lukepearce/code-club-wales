@@ -29,4 +29,16 @@ export function createDb(connectionString: string): DbHandle {
   return { db, pool };
 }
 
+/**
+ * True when an error (possibly wrapped by Drizzle) is a Postgres unique
+ * violation (SQLSTATE 23505). Lets a route turn a constraint race — e.g. two
+ * simultaneous slug claims — into its friendly conflict response instead of a 500.
+ */
+export function isUniqueViolation(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if ((cause as { code?: unknown }).code === '23505') return true;
+  }
+  return false;
+}
+
 export { schema };

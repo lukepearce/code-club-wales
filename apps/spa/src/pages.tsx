@@ -7,15 +7,16 @@ import { LESSON_PROGRESS_KEY, migratePhase0FromLocalStorage } from './lib/lesson
 import {
   admitMember,
   allowMemberReset,
+  API_URL,
   claimPersonalSite,
   completeGoogleUsername,
+  fetchMySite,
   fetchOrganiserMembers,
   fetchPendingVerifications,
-  fetchPersonalSite,
+  MY_SITE_QUERY_KEY,
   ORGANISER_MEMBERS_QUERY_KEY,
   OrganiserForbiddenError,
   PENDING_VERIFICATIONS_QUERY_KEY,
-  PERSONAL_SITE_QUERY_KEY,
   type PendingVerification,
   rejectMember,
   rejectPersonalSite,
@@ -25,7 +26,9 @@ import {
   verifyPersonalSite,
   type OrganiserMember,
 } from './lib/api';
+import { personalSiteHost, slugReason } from './lib/personal-site';
 import { Turnstile } from './lib/turnstile';
+import { PublishFeedSection } from './organiser-sites';
 
 /**
  * "Continue with Google" — shared by the sign-in and join surfaces. One button
@@ -263,8 +266,8 @@ export function GoogleWelcomePage() {
           </>
         ) : (
           <p>
-            Your username is saved. Your request is now waiting for the Organiser to admit you.
-            Once admitted, sign in with Google in one click.
+            Your username is saved. Your request is now waiting for the Organiser to admit you. Once
+            admitted, sign in with Google in one click.
           </p>
         )}
       </section>
@@ -441,31 +444,14 @@ export function DashboardPage() {
   );
 }
 
-/** The public host a Personal site is published at. */
-function personalSiteHost(slug: string): string {
-  return `${slug}.codeclub.wales`;
-}
-
-/** Friendly, kid-readable copy for each slug-policy error code. */
-function slugReason(code: SlugErrorCode): string {
-  switch (code) {
-    case 'too_short':
-      return 'Use at least 2 characters.';
-    case 'too_long':
-      return 'Use at most 30 characters.';
-    case 'invalid_format':
-      return 'Use lowercase letters, numbers and single hyphens only (no spaces or symbols).';
-    case 'reserved':
-      return 'That name is reserved. Please choose another.';
-  }
-}
-
 /**
- * The claim form for a member with no slug yet. Validates live with the SAME
- * shared slug-policy the API enforces, so the feedback matches the server, and
- * previews the resulting `<slug>.codeclub.wales` host. The server stays
- * authoritative — it owns the uniqueness check the browser cannot do — so a
- * "taken" name surfaces from the response.
+ * The claim form for a member with no slug yet — the standalone "dibs on a
+ * name" path (claiming is instant and unreviewed; publishing happens from My
+ * Site). Validates live with the SAME shared slug-policy the API enforces, so
+ * the feedback matches the server, and previews the resulting
+ * `<slug>.codeclub.wales` host. The server stays authoritative — it owns the
+ * uniqueness check the browser cannot do — so a "taken" name surfaces from
+ * the response.
  */
 function ClaimPersonalSiteForm({ onClaimed }: { onClaimed: () => void }) {
   const [slug, setSlug] = useState('');
@@ -538,16 +524,17 @@ function ClaimPersonalSiteForm({ onClaimed }: { onClaimed: () => void }) {
 }
 
 /**
- * The "Personal site" section on the account page. Three states:
- *   unclaimed              → the claim form (live validation)
- *   awaiting_verification  → claimed, waiting for the Organiser to verify
- *   verified               → live, with a link to <slug>.codeclub.wales
+ * The "Personal site" section on the account page. The four lifecycle states:
+ *   unclaimed              → the claim form ("dibs on a name" — instant)
+ *   building               → name claimed; publish from My Site when ready
+ *   awaiting_verification  → first Publish waiting for the Organiser's review
+ *   live                   → on the air, with a link to <slug>.codeclub.wales
  */
 function PersonalSiteSection() {
   const queryClient = useQueryClient();
   const siteQuery = useQuery({
-    queryKey: PERSONAL_SITE_QUERY_KEY,
-    queryFn: fetchPersonalSite,
+    queryKey: MY_SITE_QUERY_KEY,
+    queryFn: fetchMySite,
     retry: false,
   });
 
@@ -570,17 +557,17 @@ function PersonalSiteSection() {
 
   const site = siteQuery.data;
 
-  if (site.status === 'verified' && site.slug) {
+  if (site.status === 'live' && site.slug) {
     const host = personalSiteHost(site.slug);
     return (
       <>
         <h2>Personal site</h2>
         <p>
-          Your Personal site is verified and live at{' '}
+          Your Personal site is live at{' '}
           <a href={`https://${host}`} target="_blank" rel="noreferrer">
             {host}
           </a>
-          .
+          . Publish again from <Link to="/my-site">My Site</Link> whenever you make changes.
         </p>
       </>
     );
@@ -591,8 +578,22 @@ function PersonalSiteSection() {
       <>
         <h2>Personal site</h2>
         <p>
-          You have claimed <strong>{personalSiteHost(site.slug)}</strong>. It is waiting for the
-          Organiser to verify it before it goes live.
+          You published <strong>{personalSiteHost(site.slug)}</strong>. It is waiting for the
+          Organiser to verify it before it goes live. You can keep building on{' '}
+          <Link to="/my-site">My Site</Link> in the meantime.
+        </p>
+      </>
+    );
+  }
+
+  if (site.status === 'building' && site.slug) {
+    return (
+      <>
+        <h2>Personal site</h2>
+        <p>
+          Your name is claimed: <strong>{personalSiteHost(site.slug)}</strong>. Build your site on{' '}
+          <Link to="/my-site">My Site</Link> and hit Publish when it is ready — the Organiser
+          verifies your first Publish before it goes live.
         </p>
       </>
     );
@@ -602,12 +603,13 @@ function PersonalSiteSection() {
     <>
       <h2>Personal site</h2>
       <p>
-        Claim a name for your Personal site. Once the Organiser verifies it, it goes live at{' '}
-        <strong>your-name.codeclub.wales</strong>.
+        Claim a name for your Personal site — it is yours straight away. When your site is ready,
+        publish it from <Link to="/my-site">My Site</Link>; the Organiser verifies your first
+        Publish before it goes live at <strong>your-name.codeclub.wales</strong>.
       </p>
       <ClaimPersonalSiteForm
         onClaimed={() => {
-          void queryClient.invalidateQueries({ queryKey: PERSONAL_SITE_QUERY_KEY });
+          void queryClient.invalidateQueries({ queryKey: MY_SITE_QUERY_KEY });
         }}
       />
     </>
@@ -666,14 +668,12 @@ export function AccountPage() {
 
       <h2>Email</h2>
       <p>
-        Your email is optional contact info. You sign in with your username — we never send email
-        or ask you to verify an address.
+        Your email is optional contact info. You sign in with your username — we never send email or
+        ask you to verify an address.
       </p>
       <p>
         Current email: <strong>{currentEmail || 'none'}</strong>{' '}
-        {usingPlaceholder && (
-          <span className="muted">(a placeholder — set a real one below)</span>
-        )}
+        {usingPlaceholder && <span className="muted">(a placeholder — set a real one below)</span>}
       </p>
       <form className="stack" onSubmit={onSubmitEmail}>
         <label>
@@ -691,7 +691,9 @@ export function AccountPage() {
             <p>{emailResult.message ?? 'Could not save your email. Please try again.'}</p>
           </div>
         )}
-        {emailResult?.ok && <p className="auth-note">Saved. Your email is now {emailResult.email}.</p>}
+        {emailResult?.ok && (
+          <p className="auth-note">Saved. Your email is now {emailResult.email}.</p>
+        )}
         <button type="submit" disabled={saveEmail.isPending}>
           {saveEmail.isPending ? 'Saving…' : 'Save email'}
         </button>
@@ -702,12 +704,7 @@ export function AccountPage() {
         Link Google to sign in with one click. Your username and password keep working too — both
         reach this same account.
       </p>
-      <button
-        type="button"
-        className="google-button"
-        onClick={onLinkGoogle}
-        disabled={linkPending}
-      >
+      <button type="button" className="google-button" onClick={onLinkGoogle} disabled={linkPending}>
         {linkPending ? 'Redirecting…' : 'Link Google'}
       </button>
 
@@ -744,10 +741,15 @@ function verificationLabel(claim: PendingVerification): string {
 }
 
 /**
- * The Personal-site Verification queue on the Organiser page. Lists every
- * claimed-but-unverified site with Verify / Reject actions — the Organiser's
- * review of a Personal site before it is advertised at <slug>.codeclub.wales.
- * This is Verification, never approval or moderation.
+ * The Personal-site Verification queue on the Organiser page, fed by PENDING
+ * Revisions (a member's first Publish — or the first after a trust reset).
+ * The Organiser reviews the FROZEN Revision — name and content together — in
+ * an embedded sandboxed preview (the Revision preview gate; the iframe's
+ * sandbox attribute matches the API's CSP, so the kid's scripts run as an
+ * opaque origin with no reach into the Organiser's session), with Verify /
+ * Reject right on the preview. Verify puts the Revision live; Reject refuses
+ * the CONTENT and keeps the name — the member returns to the editor with
+ * their Draft intact. This is Verification, never approval or moderation.
  */
 function VerificationSection() {
   const queryClient = useQueryClient();
@@ -767,7 +769,7 @@ function VerificationSection() {
     return (
       <>
         <h2>Personal site Verification</h2>
-        <p>Loading claims…</p>
+        <p>Loading pending Publishes…</p>
       </>
     );
   }
@@ -775,7 +777,7 @@ function VerificationSection() {
     return (
       <>
         <h2>Personal site Verification</h2>
-        <p>Could not load Personal-site claims. Please try again.</p>
+        <p>Could not load pending Personal sites. Please try again.</p>
       </>
     );
   }
@@ -794,26 +796,37 @@ function VerificationSection() {
       {pending.length === 0 ? (
         <p>No Personal sites are waiting for Verification.</p>
       ) : (
-        <ul className="member-list">
+        <ul className="verification-list">
           {pending.map((claim) => (
-            <li key={claim.userId} className="member-row">
-              <span className="member-name">
-                <strong>{verificationLabel(claim)}</strong>
-                <span className="muted">{personalSiteHost(claim.slug)}</span>
-              </span>
-              <div className="member-actions">
-                <button type="button" disabled={busy} onClick={() => verify.mutate(claim.userId)}>
-                  Verify
-                </button>
-                <button
-                  type="button"
-                  className="danger"
-                  disabled={busy}
-                  onClick={() => reject.mutate(claim.userId)}
-                >
-                  Reject
-                </button>
+            <li key={claim.userId} className="verification-card">
+              <div className="verification-head">
+                <span className="member-name">
+                  <strong>{verificationLabel(claim)}</strong>
+                  <span className="muted">{personalSiteHost(claim.slug)}</span>
+                </span>
+                <div className="member-actions">
+                  <button type="button" disabled={busy} onClick={() => verify.mutate(claim.userId)}>
+                    Verify
+                  </button>
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={busy}
+                    onClick={() => reject.mutate(claim.userId)}
+                  >
+                    Reject
+                  </button>
+                </div>
               </div>
+              <iframe
+                className="verification-preview-frame"
+                src={`${API_URL}/api/site/revisions/${encodeURIComponent(claim.revisionId)}/preview/`}
+                // Matches the API's Content-Security-Policy: sandbox
+                // allow-scripts. NO allow-same-origin: the frozen Revision
+                // runs as an opaque origin.
+                sandbox="allow-scripts"
+                title={`Pending Personal site: ${personalSiteHost(claim.slug)}`}
+              />
             </li>
           ))}
         </ul>
@@ -953,6 +966,8 @@ export function OrganiserPage() {
       )}
 
       <VerificationSection />
+
+      <PublishFeedSection />
     </section>
   );
 }

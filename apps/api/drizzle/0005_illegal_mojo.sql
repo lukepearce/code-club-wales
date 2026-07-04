@@ -1,0 +1,1 @@
+ALTER TABLE "crew_member" ADD CONSTRAINT "crew_member_slug_unique" UNIQUE("slug");
