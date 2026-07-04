@@ -49,7 +49,15 @@ const RESERVED_INFRA: readonly string[] = [
  * Slugs of Personal sites already deployed at `<slug>.codeclub.wales`. Reserved
  * so a new claim cannot shadow an existing live site.
  */
-const DEPLOYED_PERSONAL_SITES: readonly string[] = ['alex-c', 'nathan-h', 'nicholas-h'];
+const DEPLOYED_PERSONAL_SITES: readonly string[] = [
+  'alex-c',
+  'nathanb',
+  'nicholasalinta',
+  // Older slug forms kept reserved alongside the live ones until the Crew's
+  // canonical slugs are settled with the Organiser.
+  'nathan-h',
+  'nicholas-h',
+];
 
 /**
  * Every slug that is reserved by default: infrastructure subdomains plus the

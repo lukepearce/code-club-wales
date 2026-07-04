@@ -149,7 +149,7 @@ The second lesson — `lessons/phase-1-grill-me.html` — runs a Matt-Pocock-sty
 
 - **Personal site URL pattern**: when we migrate, new pattern is `<slug>.crew.codeclub.wales` (not the current `<slug>.codeclub.wales`).
   - Why: single wildcard DNS + SSL record (`*.crew.codeclub.wales → Vercel`), so new Crew members go live without per-signup DNS work. Cleanly separates Crew namespace from app infrastructure.
-  - Migration cost: existing three Crew (`alex-c`, `nathan-h`, `nicholas-h`) need DNS + Vercel reconfig, landing-page links updated, 301 redirects from old URLs to preserve any external links they've shared.
+  - Migration cost: existing three Crew (`alex-c`, `nathanb`, `nicholasalinta` — the slugs actually live on GitHub Pages) need DNS + Vercel reconfig, landing-page links updated, 301 redirects from old URLs to preserve any external links they've shared. The slug-policy denylist reserves both these live names and the older `nathan-h`/`nicholas-h` forms until canonical Crew slugs are settled.
   - Parked: not part of v1 accounts work; revisit when there's a natural prompt (new Crew member signup, or the slug-collision pain bites).
 
 ## Flagged ambiguities

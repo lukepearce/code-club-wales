@@ -141,6 +141,8 @@ describe('slug-policy: validate', () => {
       'crew',
       'learn',
       'alex-c',
+      'nathanb',
+      'nicholasalinta',
       'nathan-h',
       'nicholas-h',
     ];
