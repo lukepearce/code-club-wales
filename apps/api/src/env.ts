@@ -25,6 +25,18 @@ const RawEnv = z.object({
   // dev TEST secret (always passes), so local dev + tests work end to end with
   // the matching test site key. HUMAN HANDOFF: set the real secret in prod.
   TURNSTILE_SECRET: z.string().min(1).default('1x0000000000000000000000000000000AA'),
+  // The "grill me" AI-coach proxy (POST /api/grill). The provider key lives ONLY
+  // here — it never reaches the browser. Empty by default so a fresh clone (and
+  // every test) runs without a key; the endpoint answers 503 until one is set.
+  // Also reads OPENROUTER_API_KEY, matching the old serverless function.
+  GRILL_API_KEY: z.string().default(''),
+  OPENROUTER_API_KEY: z.string().default(''),
+  // OpenAI-compatible base URL + model id. Defaults match the old function: the
+  // free Llama id, so a fresh clone never spends by surprise. HUMAN HANDOFF: any
+  // real deployment must set GRILL_MODEL to a PAID id (the :free tier is rate-
+  // limited to uselessness — see CONTEXT.md).
+  GRILL_BASE_URL: z.string().min(1).default('https://openrouter.ai/api/v1'),
+  GRILL_MODEL: z.string().min(1).default('meta-llama/llama-3.3-70b-instruct:free'),
 });
 
 export interface AppEnv {
@@ -37,6 +49,7 @@ export interface AppEnv {
   google: { clientId: string; clientSecret: string };
   organiserUsernames: string[];
   turnstileSecret: string;
+  grill: { apiKey: string; baseUrl: string; model: string };
 }
 
 const splitList = (value: string): string[] =>
@@ -57,5 +70,11 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     google: { clientId: parsed.GOOGLE_CLIENT_ID, clientSecret: parsed.GOOGLE_CLIENT_SECRET },
     organiserUsernames: splitList(parsed.ORGANISER_USERNAMES),
     turnstileSecret: parsed.TURNSTILE_SECRET,
+    grill: {
+      // GRILL_API_KEY wins; OPENROUTER_API_KEY is the documented fallback.
+      apiKey: parsed.GRILL_API_KEY || parsed.OPENROUTER_API_KEY,
+      baseUrl: parsed.GRILL_BASE_URL,
+      model: parsed.GRILL_MODEL,
+    },
   };
 }

@@ -1,4 +1,4 @@
-import { boolean, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 // ---------------------------------------------------------------------------
 // Better Auth core tables (VANILLA) + username plugin columns.
@@ -95,8 +95,46 @@ export const crewMember = pgTable('crew_member', {
   updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// ---------------------------------------------------------------------------
+// lesson_progress — one row per (Crew member, lesson).
+//
+// Lessons are CONTENT in the SPA, not rows in a `lesson` table: `lesson_id` is a
+// stable string slug baked into the lesson code (e.g. 'phase-0-question-cards')
+// and `lesson_type` names the payload shape ('question-cards'). The lifecycle
+// timestamps are first-class columns so future analytics/rewards queries never
+// have to unwrap JSON; `payload` is the opaque, envelope-validated JSON blob the
+// lesson owns. The pure lesson-progress domain module (@codeclub/shared) is the
+// single source of truth for the registry, envelope validation, and the
+// lifecycle-stamping decisions the API composes on every write.
+//
+// crew_member_id is a uuid FK to crew_member.id (matching its PK type exactly);
+// the composite PRIMARY KEY (crew_member_id, lesson_id) makes every write an
+// upsert per (member, lesson) and indexes the by-member list read.
+// ---------------------------------------------------------------------------
+
+export const lessonProgress = pgTable(
+  'lesson_progress',
+  {
+    crew_member_id: uuid('crew_member_id')
+      .notNull()
+      .references(() => crewMember.id, { onDelete: 'cascade' }),
+    lesson_id: text('lesson_id').notNull(),
+    lesson_type: text('lesson_type').notNull(),
+    // Stamped once on the first write; preserved by later saves.
+    started_at: timestamp('started_at', { withTimezone: true }).notNull(),
+    // Stamped on every write.
+    last_active_at: timestamp('last_active_at', { withTimezone: true }).notNull(),
+    // Monotonic: stamped when completed first arrives, never cleared afterwards.
+    completed_at: timestamp('completed_at', { withTimezone: true }),
+    // Opaque per-lesson JSON object; envelope-validated (plain object, size cap).
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.crew_member_id, table.lesson_id] })],
+);
+
 export type User = typeof user.$inferSelect;
 export type Session = typeof session.$inferSelect;
 export type Account = typeof account.$inferSelect;
 export type Verification = typeof verification.$inferSelect;
 export type CrewMember = typeof crewMember.$inferSelect;
+export type LessonProgress = typeof lessonProgress.$inferSelect;

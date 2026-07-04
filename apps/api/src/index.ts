@@ -49,6 +49,9 @@ async function main(): Promise<void> {
     completeGoogleJoin: (input: CompleteGoogleJoinInput) =>
       completeGoogleJoin({ db, organiserUsernames: env.organiserUsernames }, input),
     setEmail: (input: SetEmailInput) => setEmail({ db, auth }, input),
+    // The AI-coach proxy: env-driven provider config + the platform fetch as the
+    // upstream seam (tests inject a stub instead).
+    grill: { config: env.grill, fetch: (url, init) => fetch(url, init) },
   });
 
   serve({ fetch: app.fetch, port: env.port }, (info) => {

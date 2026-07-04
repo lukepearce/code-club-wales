@@ -4,5 +4,4 @@
 **/coverage/**
 **/*.gen.ts
 pnpm-lock.yaml
-apps/web/package-lock.json
 apps/api/drizzle/**

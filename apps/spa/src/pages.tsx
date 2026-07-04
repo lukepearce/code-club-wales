@@ -1,19 +1,28 @@
-import { isSynthetic } from '@codeclub/shared';
+import { isSynthetic, type SlugErrorCode, validateSlug } from '@codeclub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
-import { type FormEvent, useState } from 'react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { type FormEvent, useEffect, useState } from 'react';
 import { authClient, linkGoogle, signInWithGoogle } from './lib/auth-client';
+import { LESSON_PROGRESS_KEY, migratePhase0FromLocalStorage } from './lib/lessons';
 import {
   admitMember,
   allowMemberReset,
+  claimPersonalSite,
   completeGoogleUsername,
   fetchOrganiserMembers,
+  fetchPendingVerifications,
+  fetchPersonalSite,
   ORGANISER_MEMBERS_QUERY_KEY,
   OrganiserForbiddenError,
+  PENDING_VERIFICATIONS_QUERY_KEY,
+  PERSONAL_SITE_QUERY_KEY,
+  type PendingVerification,
   rejectMember,
+  rejectPersonalSite,
   requestJoin,
   requestPasswordReset,
   setAccountEmail,
+  verifyPersonalSite,
   type OrganiserMember,
 } from './lib/api';
 import { Turnstile } from './lib/turnstile';
@@ -381,8 +390,20 @@ export function ResetPage() {
  */
 export function DashboardPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { data } = authClient.useSession();
   const who = data?.user.displayUsername ?? data?.user.username ?? data?.user.name;
+
+  // Fire the one-time localStorage migration on dashboard load when signed in
+  // (the contract allows it here or on the lessons index). Idempotent: the
+  // persisted flag guards across sessions, an in-flight guard within one.
+  useEffect(() => {
+    void migratePhase0FromLocalStorage().then((migrated) => {
+      if (migrated) {
+        void queryClient.invalidateQueries({ queryKey: LESSON_PROGRESS_KEY });
+      }
+    });
+  }, [queryClient]);
 
   async function onSignOut() {
     await authClient.signOut();
@@ -392,11 +413,187 @@ export function DashboardPage() {
   return (
     <section>
       <h1>Welcome{who ? `, ${who}` : ''}</h1>
-      <p>You are admitted and signed in. Lessons and the AI coach will appear here.</p>
+      <p>You are admitted and signed in. Head to your lessons to keep building your game.</p>
+      <p>
+        <Link to="/lessons">Go to lessons →</Link>
+      </p>
       <button type="button" onClick={onSignOut}>
         Sign out
       </button>
     </section>
+  );
+}
+
+/** The public host a Personal site is published at. */
+function personalSiteHost(slug: string): string {
+  return `${slug}.codeclub.wales`;
+}
+
+/** Friendly, kid-readable copy for each slug-policy error code. */
+function slugReason(code: SlugErrorCode): string {
+  switch (code) {
+    case 'too_short':
+      return 'Use at least 2 characters.';
+    case 'too_long':
+      return 'Use at most 30 characters.';
+    case 'invalid_format':
+      return 'Use lowercase letters, numbers and single hyphens only (no spaces or symbols).';
+    case 'reserved':
+      return 'That name is reserved. Please choose another.';
+  }
+}
+
+/**
+ * The claim form for a member with no slug yet. Validates live with the SAME
+ * shared slug-policy the API enforces, so the feedback matches the server, and
+ * previews the resulting `<slug>.codeclub.wales` host. The server stays
+ * authoritative — it owns the uniqueness check the browser cannot do — so a
+ * "taken" name surfaces from the response.
+ */
+function ClaimPersonalSiteForm({ onClaimed }: { onClaimed: () => void }) {
+  const [slug, setSlug] = useState('');
+  const claim = useMutation({
+    mutationFn: claimPersonalSite,
+    onSuccess: (res) => {
+      if (res.ok) onClaimed();
+    },
+  });
+  const result = claim.data;
+
+  const validation = slug.trim() !== '' ? validateSlug(slug) : null;
+  const liveErrors = validation && !validation.ok ? validation.errors : [];
+  const preview = validation?.ok ? validation.value : null;
+  const canSubmit = validation?.ok === true && !claim.isPending;
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (validation?.ok) claim.mutate({ slug });
+  }
+
+  return (
+    <form className="stack" onSubmit={onSubmit}>
+      <label>
+        Personal-site name
+        <input
+          value={slug}
+          onChange={(e) => setSlug(e.target.value)}
+          autoComplete="off"
+          placeholder="my-cool-game"
+          required
+        />
+      </label>
+
+      {preview && (
+        <p className="auth-note">
+          Your site will live at <strong>{personalSiteHost(preview)}</strong>.
+        </p>
+      )}
+
+      {liveErrors.length > 0 && (
+        <div className="form-error" role="alert">
+          <ul>
+            {liveErrors.map((code) => (
+              <li key={code}>{slugReason(code)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {result && !result.ok && (
+        <div className="form-error" role="alert">
+          {result.reasons && result.reasons.length > 0 ? (
+            <ul>
+              {result.reasons.map((code) => (
+                <li key={code}>{slugReason(code as SlugErrorCode)}</li>
+              ))}
+            </ul>
+          ) : (
+            <p>{result.message ?? 'Could not claim that name. Please try another.'}</p>
+          )}
+        </div>
+      )}
+
+      <button type="submit" disabled={!canSubmit}>
+        {claim.isPending ? 'Claiming…' : 'Claim my site'}
+      </button>
+    </form>
+  );
+}
+
+/**
+ * The "Personal site" section on the account page. Three states:
+ *   unclaimed              → the claim form (live validation)
+ *   awaiting_verification  → claimed, waiting for the Organiser to verify
+ *   verified               → live, with a link to <slug>.codeclub.wales
+ */
+function PersonalSiteSection() {
+  const queryClient = useQueryClient();
+  const siteQuery = useQuery({
+    queryKey: PERSONAL_SITE_QUERY_KEY,
+    queryFn: fetchPersonalSite,
+    retry: false,
+  });
+
+  if (siteQuery.isPending) {
+    return (
+      <>
+        <h2>Personal site</h2>
+        <p>Loading…</p>
+      </>
+    );
+  }
+  if (siteQuery.error) {
+    return (
+      <>
+        <h2>Personal site</h2>
+        <p>Could not load your Personal site. Please try again.</p>
+      </>
+    );
+  }
+
+  const site = siteQuery.data;
+
+  if (site.status === 'verified' && site.slug) {
+    const host = personalSiteHost(site.slug);
+    return (
+      <>
+        <h2>Personal site</h2>
+        <p>
+          Your Personal site is verified and live at{' '}
+          <a href={`https://${host}`} target="_blank" rel="noreferrer">
+            {host}
+          </a>
+          .
+        </p>
+      </>
+    );
+  }
+
+  if (site.status === 'awaiting_verification' && site.slug) {
+    return (
+      <>
+        <h2>Personal site</h2>
+        <p>
+          You have claimed <strong>{personalSiteHost(site.slug)}</strong>. It is waiting for the
+          Organiser to verify it before it goes live.
+        </p>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <h2>Personal site</h2>
+      <p>
+        Claim a name for your Personal site. Once the Organiser verifies it, it goes live at{' '}
+        <strong>your-name.codeclub.wales</strong>.
+      </p>
+      <ClaimPersonalSiteForm
+        onClaimed={() => {
+          void queryClient.invalidateQueries({ queryKey: PERSONAL_SITE_QUERY_KEY });
+        }}
+      />
+    </>
   );
 }
 
@@ -495,6 +692,8 @@ export function AccountPage() {
       >
         {linkPending ? 'Redirecting…' : 'Link Google'}
       </button>
+
+      <PersonalSiteSection />
     </section>
   );
 }
@@ -507,6 +706,89 @@ function memberLabel(member: OrganiserMember): string {
 function resetWindowOpen(member: OrganiserMember): boolean {
   return (
     member.resetAllowedUntil !== null && new Date(member.resetAllowedUntil).getTime() > Date.now()
+  );
+}
+
+function verificationLabel(claim: PendingVerification): string {
+  return claim.displayUsername ?? claim.username ?? claim.displayName;
+}
+
+/**
+ * The Personal-site Verification queue on the Organiser page. Lists every
+ * claimed-but-unverified site with Verify / Reject actions — the Organiser's
+ * review of a Personal site before it is advertised at <slug>.codeclub.wales.
+ * This is Verification, never approval or moderation.
+ */
+function VerificationSection() {
+  const queryClient = useQueryClient();
+  const pendingQuery = useQuery({
+    queryKey: PENDING_VERIFICATIONS_QUERY_KEY,
+    queryFn: fetchPendingVerifications,
+    retry: false,
+  });
+
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: PENDING_VERIFICATIONS_QUERY_KEY });
+  const verify = useMutation({ mutationFn: verifyPersonalSite, onSuccess: refresh });
+  const reject = useMutation({ mutationFn: rejectPersonalSite, onSuccess: refresh });
+  const busy = verify.isPending || reject.isPending;
+
+  if (pendingQuery.isPending) {
+    return (
+      <>
+        <h2>Personal site Verification</h2>
+        <p>Loading claims…</p>
+      </>
+    );
+  }
+  if (pendingQuery.error) {
+    return (
+      <>
+        <h2>Personal site Verification</h2>
+        <p>Could not load Personal-site claims. Please try again.</p>
+      </>
+    );
+  }
+
+  const pending = pendingQuery.data;
+  const actionError = verify.error ?? reject.error;
+
+  return (
+    <>
+      <h2>Personal site Verification ({pending.length})</h2>
+      {actionError && (
+        <div className="form-error" role="alert">
+          <p>{actionError.message}</p>
+        </div>
+      )}
+      {pending.length === 0 ? (
+        <p>No Personal sites are waiting for Verification.</p>
+      ) : (
+        <ul className="member-list">
+          {pending.map((claim) => (
+            <li key={claim.userId} className="member-row">
+              <span className="member-name">
+                <strong>{verificationLabel(claim)}</strong>
+                <span className="muted">{personalSiteHost(claim.slug)}</span>
+              </span>
+              <div className="member-actions">
+                <button type="button" disabled={busy} onClick={() => verify.mutate(claim.userId)}>
+                  Verify
+                </button>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => reject.mutate(claim.userId)}
+                >
+                  Reject
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -638,6 +920,8 @@ export function OrganiserPage() {
           ))}
         </ul>
       )}
+
+      <VerificationSection />
     </section>
   );
 }

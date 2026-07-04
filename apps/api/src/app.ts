@@ -2,12 +2,15 @@ import { type Context, Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import type { SetEmailInput, SetEmailResult } from './account';
-import type { Auth } from './auth';
+import { type Auth, CLIENT_IP_HEADER } from './auth';
 import type { Database } from './db/client';
 import type { CompleteGoogleJoinInput, CompleteGoogleJoinResult } from './google';
+import { createGrillApp, type GrillConfig, type GrillFetch } from './grill';
 import type { JoinInput, JoinResult } from './join';
+import { createLessonProgressApp } from './lesson-progress';
 import { createOrganiserApp } from './organiser';
 import type { ResetInput, ResetResult } from './reset';
+import { createSlugApp } from './slug';
 
 export interface AppConfig {
   auth: Auth;
@@ -23,6 +26,8 @@ export interface AppConfig {
   completeGoogleJoin: (input: CompleteGoogleJoinInput) => Promise<CompleteGoogleJoinResult>;
   /** The signed-in "set my email" coordinator, bound to the db + auth by the caller. */
   setEmail: (input: SetEmailInput) => Promise<SetEmailResult>;
+  /** The AI-coach proxy: provider config + the injected upstream fetch seam. */
+  grill: { config: GrillConfig; fetch: GrillFetch };
 }
 
 const JoinBody = z.object({
@@ -52,17 +57,29 @@ const EmailBody = z.object({
 });
 
 /**
+ * The client IP as Railway's edge reports it: the LEFTMOST hop of
+ * `x-forwarded-for`. Railway controls that header (its published rule: "take
+ * the first IP — it works consistently across both routing paths") and
+ * appends its own hop IPs after the client's, so the first entry is the one
+ * to trust. Absent in local/test requests. When Cloudflare fronts the API
+ * (orange-cloud, a planned infra step), prefer `cf-connecting-ip` here —
+ * behind Cloudflare the leftmost x-forwarded-for hop becomes Cloudflare's
+ * edge, not the client.
+ */
+function forwardedClientIp(c: Context): string | undefined {
+  const forwarded = c.req.header('x-forwarded-for');
+  const first = forwarded?.split(',')[0]?.trim();
+  return first || undefined;
+}
+
+/**
  * Best-effort client IP for Cloudflare's optional `remoteip`. Prefer
  * `cf-connecting-ip` (set by Cloudflare), else the first hop of
  * `x-forwarded-for`. Absent in local/test requests — the verifier omits
  * remoteip when this is undefined.
  */
 function clientIp(c: Context): string | undefined {
-  const cf = c.req.header('cf-connecting-ip');
-  if (cf) return cf;
-  const forwarded = c.req.header('x-forwarded-for');
-  const first = forwarded?.split(',')[0]?.trim();
-  return first || undefined;
+  return c.req.header('cf-connecting-ip') || forwardedClientIp(c);
 }
 
 /**
@@ -79,7 +96,8 @@ export function createApp(config: AppConfig) {
       origin: config.trustedOrigins,
       credentials: true,
       allowHeaders: ['Content-Type', 'Authorization'],
-      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      // PUT is added for the lesson-progress full-payload-replace save.
+      allowMethods: ['GET', 'POST', 'PUT', 'OPTIONS'],
     }),
   );
 
@@ -289,8 +307,40 @@ export function createApp(config: AppConfig) {
   // non-Organisers).
   app.route('/api/organiser', createOrganiserApp({ auth: config.auth, db: config.db }));
 
+  // Personal-site slug surface: the signed-in member's claim + own-state read,
+  // and the Organiser-only Verification queue (verify / reject). Each audience is
+  // gated inside the sub-app — the member routes by a session, the Verification
+  // routes by the Organiser flag (403 for non-Organisers). Reuses auth + db from
+  // the config, so nothing new is threaded through AppConfig.
+  app.route('/api/slug', createSlugApp({ auth: config.auth, db: config.db }));
+
+  // Lesson-progress surface: the signed-in member's per-lesson save/load +
+  // one-shot legacy-localStorage migration. Session-gated inside the sub-app (a
+  // session only exists for an admitted member, so that IS the gate). Uses auth +
+  // db already in the config, so nothing new is threaded through AppConfig.
+  app.route('/api/lesson-progress', createLessonProgressApp({ auth: config.auth, db: config.db }));
+
+  // The "grill me" AI-coach proxy. Session-gated inside the sub-app (a session
+  // only exists for an admitted member, so that IS the gate). The upstream fetch
+  // is injected via config.grill.fetch — production passes the platform fetch;
+  // tests pass a stub, so no test ever calls a real provider.
+  app.route(
+    '/api/grill',
+    createGrillApp({ auth: config.auth, config: config.grill.config, fetch: config.grill.fetch }),
+  );
+
   // Better Auth owns sign-in / sign-out / get-session / Google callback / etc.
-  app.on(['GET', 'POST'], '/api/auth/*', (c) => config.auth.handler(c.req.raw));
+  // It reads the client IP (rate-limit buckets, session ip records) from the
+  // single-valued CLIENT_IP_HEADER, which only this mount may set: resolve the
+  // client from Railway's x-forwarded-for and rebuild the request with it,
+  // stripping any inbound copy so a caller can never choose their own bucket.
+  app.on(['GET', 'POST'], '/api/auth/*', (c) => {
+    const headers = new Headers(c.req.raw.headers);
+    headers.delete(CLIENT_IP_HEADER);
+    const ip = forwardedClientIp(c);
+    if (ip) headers.set(CLIENT_IP_HEADER, ip);
+    return config.auth.handler(new Request(c.req.raw, { headers }));
+  });
 
   return app;
 }

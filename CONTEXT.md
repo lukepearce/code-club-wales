@@ -102,6 +102,8 @@ _Avoid_: Approval, sign-up approval, activation.
 
 ## Interim auth gate (shipped ahead of the full v1)
 
+> **Status (`feat/v1-accounts`):** sunset executed in this branch — `apps/web` is now a plain static marketing site. `middleware.js`, `lib/`, `api/`, `login.html`, the `.env.example`, and the Better Auth / Neon / Resend deps are all gone; lesson links now point at `my.codeclub.wales`. The gate only disappears from **production** once this branch merges **and** `my.codeclub.wales` (SPA) + `api.codeclub.wales` (Hono) are live — until both are up the lesson links would 404, so mind the deployment ordering.
+
 Shipped on the **current static Vercel site**, before the monorepo/Hono/Railway build above exists, to stop the open AI endpoint (`/api/grill`) from being abused. It is a deliberate, minimal subset of the v1 auth model — not a competing design.
 
 - **Closed access, not open signup.** Unlike the v1 plan ("self-signup is open"), this gate is an **email allow-list**: only addresses in the `ALLOWED_EMAILS` env var can sign in *at all*. Rationale — protecting paid AI usage for a 3-kid club is the immediate need; open signup is deferred to the real v1. When v1 lands, the allow-list either drops away (back to open signup) or becomes the v2 "Organiser-provisioned accounts" mechanism.
@@ -147,7 +149,7 @@ The second lesson — `lessons/phase-1-grill-me.html` — runs a Matt-Pocock-sty
 
 - **Personal site URL pattern**: when we migrate, new pattern is `<slug>.crew.codeclub.wales` (not the current `<slug>.codeclub.wales`).
   - Why: single wildcard DNS + SSL record (`*.crew.codeclub.wales → Vercel`), so new Crew members go live without per-signup DNS work. Cleanly separates Crew namespace from app infrastructure.
-  - Migration cost: existing three Crew (`alex-c`, `nathan-h`, `nicholas-h`) need DNS + Vercel reconfig, landing-page links updated, 301 redirects from old URLs to preserve any external links they've shared.
+  - Migration cost: existing three Crew (`alex-c`, `nathanb`, `nicholasalinta` — the slugs actually live on GitHub Pages) need DNS + Vercel reconfig, landing-page links updated, 301 redirects from old URLs to preserve any external links they've shared. The slug-policy denylist reserves both these live names and the older `nathan-h`/`nicholas-h` forms until canonical Crew slugs are settled.
   - Parked: not part of v1 accounts work; revisit when there's a natural prompt (new Crew member signup, or the slug-collision pain bites).
 
 ## Flagged ambiguities

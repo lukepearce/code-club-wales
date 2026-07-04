@@ -12,6 +12,7 @@ import {
   type CompleteGoogleJoinInput,
   type CompleteGoogleJoinResult,
 } from '../src/google';
+import type { GrillConfig, GrillFetch } from '../src/grill';
 import { joinCrew, type JoinInput, type JoinResult } from '../src/join';
 import { resetPassword, type ResetInput, type ResetResult } from '../src/reset';
 
@@ -45,6 +46,27 @@ const defaultTurnstileFetch: TurnstileFetch = (_url, init) => {
       ),
   });
 };
+
+/** Default grill provider config for tests (a key so the coach isn't 503). */
+const DEFAULT_GRILL_CONFIG: GrillConfig = {
+  apiKey: 'test-grill-key',
+  baseUrl: 'https://grill.test/api/v1',
+  model: 'test-grill-model',
+};
+
+/**
+ * Default stub for the grill proxy's injected upstream fetch: a canned OpenAI-
+ * compatible reply, so a test that doesn't care about the AI can still hit the
+ * endpoint. Grill tests pass their own `grillFetch` to capture the request and
+ * script the response (turn / summary / upstream-error / cap enforcement).
+ */
+const defaultGrillFetch: GrillFetch = () =>
+  Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve({ choices: [{ message: { content: 'Canned coach reply.' } }] }),
+    text: () => Promise.resolve(''),
+  });
 
 export interface TestHarness {
   /** Drizzle db bound to the ephemeral container (full schema). */
@@ -97,6 +119,14 @@ export interface TestHarnessOptions {
    * network-error seams (e.g. a fetch that rejects → join fails closed).
    */
   turnstileFetch?: TurnstileFetch;
+  /**
+   * Stub for the grill proxy's injected upstream fetch. Defaults to a canned
+   * reply. Grill tests override this to capture the outgoing request and script
+   * the response (turn round-trip, summary, upstream error, cap enforcement).
+   */
+  grillFetch?: GrillFetch;
+  /** Override the grill provider config (e.g. an empty apiKey to force 503). */
+  grillConfig?: Partial<GrillConfig>;
 }
 
 /**
@@ -155,6 +185,10 @@ export async function setupTestApp(options: TestHarnessOptions = {}): Promise<Te
     resetPassword: reset,
     completeGoogleJoin: completeGoogle,
     setEmail: setEmailFn,
+    grill: {
+      config: { ...DEFAULT_GRILL_CONFIG, ...options.grillConfig },
+      fetch: options.grillFetch ?? defaultGrillFetch,
+    },
   });
 
   const request = (input: string, init?: RequestInit): Promise<Response> =>

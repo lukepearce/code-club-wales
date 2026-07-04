@@ -211,3 +211,116 @@ export function rejectMember(userId: string): Promise<void> {
 export function allowMemberReset(userId: string): Promise<void> {
   return organiserAction(userId, 'allow-reset');
 }
+
+// ---------------------------------------------------------------------------
+// Personal-site slug — the signed-in member's own claim + state (session-gated),
+// and the Organiser-only Verification queue. Claiming a slug is a post-Admission
+// action; the Organiser then VERIFIES the Personal site before it is advertised
+// at `<slug>.codeclub.wales`.
+// ---------------------------------------------------------------------------
+
+/** The three states of a member's Personal-site slug (mirrors the API). */
+export type PersonalSiteStatus = 'unclaimed' | 'awaiting_verification' | 'verified';
+
+/** The signed-in member's own Personal-site state. */
+export interface PersonalSiteState {
+  slug: string | null;
+  slugClaimedAt: string | null;
+  slugVerifiedAt: string | null;
+  status: PersonalSiteStatus;
+}
+
+/** TanStack Query key for the member's own Personal-site state (account page). */
+export const PERSONAL_SITE_QUERY_KEY = ['personal-site'] as const;
+
+/** GET /api/slug — the signed-in member's own Personal-site state. Throws on error. */
+export async function fetchPersonalSite(): Promise<PersonalSiteState> {
+  const res = await fetch(`${API_URL}/api/slug`, {
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+  });
+  if (!res.ok) {
+    throw new Error('Could not load your Personal site.');
+  }
+  const body = (await res.json()) as { ok: true; personalSite: PersonalSiteState };
+  return body.personalSite;
+}
+
+export type ClaimSlugResponse =
+  | { ok: true; slug: string; slugClaimedAt: string }
+  | { ok: false; error: string; reasons?: string[]; message?: string };
+
+/**
+ * POST /api/slug/claim. Resolves to the parsed body (never throws on HTTP
+ * status), so the claim form can surface reserved/taken/invalid reasons inline.
+ */
+export async function claimPersonalSite(input: { slug: string }): Promise<ClaimSlugResponse> {
+  try {
+    const res = await fetch(`${API_URL}/api/slug/claim`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    return (await res.json()) as ClaimSlugResponse;
+  } catch {
+    return { ok: false, error: 'network', message: 'Could not reach the server. Try again.' };
+  }
+}
+
+/** A pending Personal-site claim as the Organiser Verification list renders it. */
+export interface PendingVerification {
+  userId: string;
+  username: string | null;
+  displayUsername: string | null;
+  displayName: string;
+  slug: string;
+  slugClaimedAt: string | null;
+}
+
+/** TanStack Query key for the Organiser's pending-Verification queue. */
+export const PENDING_VERIFICATIONS_QUERY_KEY = ['organiser', 'verifications'] as const;
+
+/** GET /api/slug/verifications/pending. Throws OrganiserForbiddenError on 401/403. */
+export async function fetchPendingVerifications(): Promise<PendingVerification[]> {
+  const res = await fetch(`${API_URL}/api/slug/verifications/pending`, {
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+  });
+  if (res.status === 401 || res.status === 403) {
+    throw new OrganiserForbiddenError();
+  }
+  if (!res.ok) {
+    throw new Error('Could not load pending Personal sites.');
+  }
+  const body = (await res.json()) as { ok: true; pending: PendingVerification[] };
+  return body.pending;
+}
+
+async function verificationAction(userId: string, action: 'verify' | 'reject'): Promise<void> {
+  const res = await fetch(
+    `${API_URL}/api/slug/verifications/${encodeURIComponent(userId)}/${action}`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+    },
+  );
+  if (res.status === 401 || res.status === 403) {
+    throw new OrganiserForbiddenError();
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(body?.message ?? `Could not ${action} the Personal site.`);
+  }
+}
+
+/** POST /api/slug/verifications/:id/verify — stamp slug_verified_at. */
+export function verifyPersonalSite(userId: string): Promise<void> {
+  return verificationAction(userId, 'verify');
+}
+
+/** POST /api/slug/verifications/:id/reject — clear slug + slug_claimed_at. */
+export function rejectPersonalSite(userId: string): Promise<void> {
+  return verificationAction(userId, 'reject');
+}
