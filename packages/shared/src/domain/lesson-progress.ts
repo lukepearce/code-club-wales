@@ -87,8 +87,7 @@ export const MAX_PAYLOAD_BYTES = 64 * 1024;
 
 /** The result of validating a raw payload envelope. */
 export type PayloadValidation =
-  | { ok: true; value: Record<string, unknown> }
-  | { ok: false; reasons: string[] };
+  { ok: true; value: Record<string, unknown> } | { ok: false; reasons: string[] };
 
 /**
  * True when `value` is a plain JSON object — not `null`, not an array, not a
@@ -235,9 +234,7 @@ export function stampWrite(
 // ---------------------------------------------------------------------------
 
 /** The decision produced by {@link decideMigration}. */
-export type MigrationDecision =
-  | { insert: true; stamps: LessonLifecycleStamps }
-  | { insert: false };
+export type MigrationDecision = { insert: true; stamps: LessonLifecycleStamps } | { insert: false };
 
 /**
  * Decide whether a legacy-snapshot migration should insert. Migration NEVER

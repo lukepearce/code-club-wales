@@ -831,7 +831,9 @@ body {
   max-width: 75%;
 }
 
-.site-chat-msg p {
+/* Bubble styles target only the direct message paragraph (`>`), so they
+   never bleed into nested content like the coach callout. */
+.site-chat-msg > p {
   margin: 0;
   padding: 8px 12px;
   border-radius: 4px;
@@ -845,7 +847,7 @@ body {
   align-self: flex-end;
 }
 
-.site-chat-msg.user p {
+.site-chat-msg.user > p {
   background: var(--ink-2);
   color: #fff;
 }
@@ -854,12 +856,12 @@ body {
   align-self: flex-start;
 }
 
-.site-chat-msg.assistant p {
+.site-chat-msg.assistant > p {
   background: var(--paper-2);
   color: var(--ink);
 }
 
-.site-chat-msg.pending p {
+.site-chat-msg.pending > p {
   opacity: 0.6;
   font-style: italic;
 }
@@ -870,11 +872,11 @@ body {
  * (the reply bubbles are paper/ink), left-ruled, mono label. Grade-free.
  */
 .coach-callout {
-  margin-top: 6px;
-  padding: 8px 12px;
+  margin-top: 8px;
+  padding: 10px 14px 12px;
   border-left: 3px solid var(--sage);
-  background: rgba(90, 125, 101, 0.1);
-  border-radius: 0 4px 4px 0;
+  background: rgba(90, 125, 101, 0.09);
+  border-radius: 0 6px 6px 0;
 }
 
 .coach-callout-label {
@@ -885,7 +887,7 @@ body {
   text-transform: uppercase;
   letter-spacing: 0.16em;
   color: var(--sage-deep);
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 
 .coach-callout p {
@@ -893,12 +895,43 @@ body {
   padding: 0;
   background: none;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+/* Scoped under .coach-callout so these outrank the `.coach-callout p` reset. */
+.coach-callout .coach-callout-row {
+  position: relative;
+  padding-left: 22px;
+}
+
+.coach-callout .coach-callout-row + .coach-callout-row {
+  margin-top: 8px;
+}
+
+.coach-callout-row::before {
+  position: absolute;
+  left: 2px;
+  top: 0;
+  font-size: 13px;
+  font-weight: 700;
   color: var(--sage-deep);
 }
 
-.coach-callout p + p {
-  margin-top: 2px;
+.coach-callout-row.worked::before {
+  content: '✓';
+}
+
+.coach-callout-row.better::before {
+  content: '↗';
+}
+
+.coach-callout-row strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sage-deep);
+  margin-bottom: 1px;
 }
 
 .site-chat-notice {
@@ -923,12 +956,13 @@ body {
 
 .site-chat-form {
   display: flex;
+  align-items: flex-end;
   gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--line);
 }
 
-.site-chat-form input {
+.site-chat-form textarea {
   flex: 1;
   min-width: 0;
   padding: 9px 12px;
@@ -936,11 +970,15 @@ body {
   border-radius: 3px;
   font-family: 'Manrope', system-ui, sans-serif;
   font-size: 14px;
+  line-height: 1.5;
   color: var(--ink);
   background: #fff;
+  resize: none;
+  max-height: 132px;
+  overflow-y: auto;
 }
 
-.site-chat-form input:focus {
+.site-chat-form textarea:focus {
   outline: 2px solid var(--coral);
   outline-offset: -1px;
 }

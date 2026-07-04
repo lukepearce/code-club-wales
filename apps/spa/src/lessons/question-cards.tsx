@@ -230,7 +230,10 @@ function sanitize(payload: Record<string, unknown> | null): { data: QcState; dec
           const qid = record.questionId;
           if (typeof qid !== 'string' || !validIds.has(qid)) return null;
           const value = record.answer;
-          return { questionId: qid, answer: typeof value === 'string' ? value : String(value ?? '') };
+          return {
+            questionId: qid,
+            answer: typeof value === 'string' ? value : String(value ?? ''),
+          };
         })
         .filter((a): a is Answer => a !== null);
     }
@@ -510,7 +513,11 @@ export function QuestionCardsLesson() {
 
   const cardCat: CatKey = currentQuestion ? currentQuestion.cat : 'blue';
   const cardCategoryLabel =
-    cardKind === 'question' ? currentQuestion!.label : cardKind === 'empty' ? 'Deck empty' : 'Ready';
+    cardKind === 'question'
+      ? currentQuestion!.label
+      : cardKind === 'empty'
+        ? 'Deck empty'
+        : 'Ready';
   const cardNumText =
     cardKind === 'question'
       ? `${QUESTIONS.length - deckOrder.length} / ${QUESTIONS.length}`
@@ -626,8 +633,8 @@ export function QuestionCardsLesson() {
             <ul>
               <li>It's OK to say "I don't know yet." Type that and move on.</li>
               <li>
-                The little hint on each card is a starter — but your answer doesn't have to be one of
-                those.
+                The little hint on each card is a starter — but your answer doesn't have to be one
+                of those.
               </li>
               <li>You can switch between Drawing and Review at any time.</li>
             </ul>
@@ -730,9 +737,7 @@ export function QuestionCardsLesson() {
           </div>
           <div>
             {answeredCount === 0 ? (
-              <div className="summary-empty">
-                No answers yet. Tap "Back to drawing" to start.
-              </div>
+              <div className="summary-empty">No answers yet. Tap "Back to drawing" to start.</div>
             ) : (
               data.answers.map((a, idx) => {
                 const q = QMAP[a.questionId];

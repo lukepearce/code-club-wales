@@ -236,7 +236,8 @@ export function createGrillApp(deps: GrillDeps): Hono {
         ...convo,
         {
           role: 'user',
-          content: 'We are done grilling. Write up my final game plan now, following your instructions exactly.',
+          content:
+            'We are done grilling. Write up my final game plan now, following your instructions exactly.',
         },
       ];
     }

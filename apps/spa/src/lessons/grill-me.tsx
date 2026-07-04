@@ -123,7 +123,12 @@ function extractCards(payload: Record<string, unknown> | null): { name: string; 
   const answers = Array.isArray(payload.answers) ? payload.answers : [];
   const qa = answers
     .filter((a): a is Record<string, unknown> => typeof a === 'object' && a !== null)
-    .filter((a) => String(a.answer ?? '').trim() && typeof a.questionId === 'string' && QTEXT[a.questionId as string])
+    .filter(
+      (a) =>
+        String(a.answer ?? '').trim() &&
+        typeof a.questionId === 'string' &&
+        QTEXT[a.questionId as string],
+    )
     .map((a) => ({ q: QTEXT[a.questionId as string]!, a: String(a.answer).trim() }));
   return { name, qa };
 }
@@ -275,8 +280,16 @@ export function GrillMeLesson() {
     // Fresh session: derive the intake from the phase-0 cards (wait for them to
     // settle — success or error). No cards → the paste/describe fallback.
     if (!(cardsQuery.isSuccess || cardsQuery.isError)) return;
-    const cards = cardsQuery.isSuccess ? extractCards(cardsQuery.data?.payload ?? null) : { name: '', qa: [] };
-    const base: SessionState = { name: cards.name, qa: cards.qa, messages: [], plan: null, planRaw: '' };
+    const cards = cardsQuery.isSuccess
+      ? extractCards(cardsQuery.data?.payload ?? null)
+      : { name: '', qa: [] };
+    const base: SessionState = {
+      name: cards.name,
+      qa: cards.qa,
+      messages: [],
+      plan: null,
+      planRaw: '',
+    };
     apply(base);
     completedRef.current = done;
     setPanel(cards.qa.length > 0 ? 'intakeSaved' : 'intakePaste');
@@ -436,14 +449,22 @@ export function GrillMeLesson() {
   }
 
   function restart() {
-    if (!window.confirm('Start over? This clears this grilling session (your card answers are safe).')) {
+    if (
+      !window.confirm('Start over? This clears this grilling session (your card answers are safe).')
+    ) {
       return;
     }
     clearPendingTimer();
     const cards = cardsQuery.isSuccess
       ? extractCards(cardsQuery.data?.payload ?? null)
       : { name: stateRef.current.name, qa: stateRef.current.qa };
-    const next: SessionState = { name: cards.name, qa: cards.qa, messages: [], plan: null, planRaw: '' };
+    const next: SessionState = {
+      name: cards.name,
+      qa: cards.qa,
+      messages: [],
+      plan: null,
+      planRaw: '',
+    };
     apply(next);
     persist(next);
     setChatError('');
@@ -538,9 +559,9 @@ export function GrillMeLesson() {
             Grill <em>Me</em>
           </h1>
           <p className="sub">
-            Last time you filled a deck of cards about your game. Now a game-design coach is going to
-            grill you on it — one sharp question at a time — until your idea is small and clear enough
-            to actually build.
+            Last time you filled a deck of cards about your game. Now a game-design coach is going
+            to grill you on it — one sharp question at a time — until your idea is small and clear
+            enough to actually build.
           </p>
         </div>
 
@@ -552,15 +573,20 @@ export function GrillMeLesson() {
                 The coach has read your answers from the <strong>Question Cards</strong> session.
               </li>
               <li>
-                It asks you <strong>one question at a time</strong>. Answer honestly — short is fine.
-              </li>
-              <li>It'll push back when something's fuzzy, and suggest its own idea for you to react to.</li>
-              <li>
-                The goal: shrink your game to the <strong>smallest version you could actually build</strong>.
+                It asks you <strong>one question at a time</strong>. Answer honestly — short is
+                fine.
               </li>
               <li>
-                When you've had enough, hit <strong>Finish &amp; get my game plan</strong> for a written
-                one-pager.
+                It'll push back when something's fuzzy, and suggest its own idea for you to react
+                to.
+              </li>
+              <li>
+                The goal: shrink your game to the{' '}
+                <strong>smallest version you could actually build</strong>.
+              </li>
+              <li>
+                When you've had enough, hit <strong>Finish &amp; get my game plan</strong> for a
+                written one-pager.
               </li>
             </ol>
           </div>
@@ -686,14 +712,24 @@ export function GrillMeLesson() {
                   }
                 }}
               />
-              <button type="button" className="btn primary" disabled={busy} onClick={() => void sendAnswer()}>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={busy}
+                onClick={() => void sendAnswer()}
+              >
                 Send
               </button>
             </div>
             <div className="err">{chatError}</div>
             <div className="finish-row">
               <span className="muted">Take your time — there's no rush.</span>
-              <button type="button" className="btn" disabled={busy} onClick={() => void finishSession()}>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => void finishSession()}
+              >
                 Finish &amp; get my game plan →
               </button>
             </div>

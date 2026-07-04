@@ -1,6 +1,11 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { account as accountTable, crewMember, session as sessionTable, user as userTable } from '../src/db/schema';
+import {
+  account as accountTable,
+  crewMember,
+  session as sessionTable,
+  user as userTable,
+} from '../src/db/schema';
 import { setupTestApp, type TestHarness } from './harness';
 
 /**
@@ -65,11 +70,7 @@ async function userById(userId: string) {
 }
 
 async function memberByUserId(userId: string) {
-  const rows = await h.db
-    .select()
-    .from(crewMember)
-    .where(eq(crewMember.user_id, userId))
-    .limit(1);
+  const rows = await h.db.select().from(crewMember).where(eq(crewMember.user_id, userId)).limit(1);
   return rows[0];
 }
 
@@ -179,7 +180,9 @@ describe('Google sign-in & join', () => {
       name: 'First',
       accountId: 'google-sub-first',
     });
-    expect((await postGoogleComplete({ userId: firstId, username: 'taken_name' })).status).toBe(200);
+    expect((await postGoogleComplete({ userId: firstId, username: 'taken_name' })).status).toBe(
+      200,
+    );
 
     // Second identity cannot.
     const secondId = await seedGoogleIdentity({
@@ -201,7 +204,9 @@ describe('Google sign-in & join', () => {
       name: 'Gareth',
       accountId: 'google-sub-gareth',
     });
-    expect((await postGoogleComplete({ userId: completedId, username: 'gareth1' })).status).toBe(200);
+    expect((await postGoogleComplete({ userId: completedId, username: 'gareth1' })).status).toBe(
+      200,
+    );
     const again = await postGoogleComplete({ userId: completedId, username: 'gareth2' });
     expect(again.status).toBe(403);
     expect(((await again.json()) as { error?: string }).error).toBe('not_eligible');

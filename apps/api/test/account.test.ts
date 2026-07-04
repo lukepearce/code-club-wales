@@ -80,7 +80,10 @@ async function joinAdmitted(username: string, opts: { email?: string } = {}): Pr
 }
 
 /** Join + admit + sign in; returns the active member's session cookie. */
-async function joinAdmittedSignedIn(username: string, opts: { email?: string } = {}): Promise<string> {
+async function joinAdmittedSignedIn(
+  username: string,
+  opts: { email?: string } = {},
+): Promise<string> {
   await joinAdmitted(username, opts);
   const signed = await signIn(username, PASSWORD);
   expect(signed.status).toBe(200);

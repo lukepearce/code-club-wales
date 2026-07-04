@@ -59,7 +59,9 @@ export function LessonsIndexPage() {
       <h1>
         The <em>lessons</em>
       </h1>
-      <p>Work through a lesson, then pick up exactly where you left off — your progress is saved.</p>
+      <p>
+        Work through a lesson, then pick up exactly where you left off — your progress is saved.
+      </p>
 
       {listQuery.isError && (
         <div className="form-error" role="alert">

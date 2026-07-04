@@ -16,7 +16,10 @@ import { setupTestApp, type TestHarness, TURNSTILE_VALID_TOKEN } from './harness
 const PASSWORD = 'correct-horse-battery';
 
 // The two lessons that persist progress, as registered in the shared domain.
-const QUESTION_CARDS = { lessonId: 'phase-0-question-cards', lessonType: 'question-cards' } as const;
+const QUESTION_CARDS = {
+  lessonId: 'phase-0-question-cards',
+  lessonType: 'question-cards',
+} as const;
 const GRILL_ME = { lessonId: 'phase-1-grill-me', lessonType: 'grill-me' } as const;
 
 let h: TestHarness;
@@ -68,7 +71,9 @@ async function joinAdmittedSignedIn(username: string): Promise<string> {
 }
 
 function jsonHeaders(cookie?: string): Record<string, string> {
-  return cookie ? { 'content-type': 'application/json', cookie } : { 'content-type': 'application/json' };
+  return cookie
+    ? { 'content-type': 'application/json', cookie }
+    : { 'content-type': 'application/json' };
 }
 
 function getList(cookie?: string): Promise<Response> {
@@ -224,7 +229,11 @@ describe('lesson-progress: lifecycle stamping', () => {
     const cookie = await joinAdmittedSignedIn('bea');
 
     const r1 = await one(
-      await putProgress(GRILL_ME.lessonId, { lessonType: GRILL_ME.lessonType, payload: { n: 1 } }, cookie),
+      await putProgress(
+        GRILL_ME.lessonId,
+        { lessonType: GRILL_ME.lessonType, payload: { n: 1 } },
+        cookie,
+      ),
     );
     const started1 = r1.progress!.startedAt;
     const active1 = r1.progress!.lastActiveAt;
@@ -232,7 +241,11 @@ describe('lesson-progress: lifecycle stamping', () => {
     await tick();
 
     const r2 = await one(
-      await putProgress(GRILL_ME.lessonId, { lessonType: GRILL_ME.lessonType, payload: { n: 2 } }, cookie),
+      await putProgress(
+        GRILL_ME.lessonId,
+        { lessonType: GRILL_ME.lessonType, payload: { n: 2 } },
+        cookie,
+      ),
     );
     // started_at is stamped once — preserved verbatim across writes.
     expect(r2.progress!.startedAt).toBe(started1);
@@ -304,7 +317,11 @@ describe('lesson-progress: reads (single + list)', () => {
       { lessonType: QUESTION_CARDS.lessonType, payload: { a: 1 } },
       cookie,
     );
-    await putProgress(GRILL_ME.lessonId, { lessonType: GRILL_ME.lessonType, payload: { b: 2 } }, cookie);
+    await putProgress(
+      GRILL_ME.lessonId,
+      { lessonType: GRILL_ME.lessonType, payload: { b: 2 } },
+      cookie,
+    );
 
     // A different member writes their own row for the same lesson.
     const otherCookie = await joinAdmittedSignedIn('fai');

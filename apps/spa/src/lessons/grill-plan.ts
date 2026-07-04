@@ -97,9 +97,7 @@ export function parsePlan(text: string): GamePlan {
     mainAction: String(o.mainAction ?? '').trim(),
     howYouWin: String(o.howYouWin ?? '').trim(),
     v1: String(o.v1 ?? o.smallestVersion ?? '').trim(),
-    notInV1: Array.isArray(o.notInV1)
-      ? o.notInV1.map((x) => String(x).trim()).filter(Boolean)
-      : [],
+    notInV1: Array.isArray(o.notInV1) ? o.notInV1.map((x) => String(x).trim()).filter(Boolean) : [],
     nextStep: String(o.nextStep ?? '').trim(),
     hypeLine: String(o.hypeLine ?? '').trim(),
   };
@@ -107,7 +105,11 @@ export function parsePlan(text: string): GamePlan {
 
 function prettyDate(): string {
   try {
-    return new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+    return new Date().toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
   } catch {
     return '';
   }

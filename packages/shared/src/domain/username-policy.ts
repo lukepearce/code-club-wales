@@ -34,9 +34,7 @@ export const RESERVED_USERNAMES: readonly string[] = [
 ];
 
 /** The result of validating a raw username candidate. */
-export type UsernameValidation =
-  | { ok: true; value: string }
-  | { ok: false; reasons: string[] };
+export type UsernameValidation = { ok: true; value: string } | { ok: false; reasons: string[] };
 
 /**
  * Reduce a raw candidate to its single canonical form: surrounding whitespace
@@ -65,9 +63,7 @@ export function validate(raw: string): UsernameValidation {
   }
 
   if (!USERNAME_PATTERN.test(value)) {
-    reasons.push(
-      'Username may only contain lowercase letters, numbers, underscores, and hyphens.',
-    );
+    reasons.push('Username may only contain lowercase letters, numbers, underscores, and hyphens.');
   }
 
   if (RESERVED_USERNAMES.includes(value)) {

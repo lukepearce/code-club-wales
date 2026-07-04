@@ -146,7 +146,11 @@ describe('grill: turn mode', () => {
     nextResponse = () => okReply('Hi Ada! Your game sounds fun. What is the ONE main action?');
 
     const res = await postGrill(
-      { mode: 'grill', context: { name: 'Ada', qa: [{ q: 'Big idea?', a: 'A racing game' }] }, messages: [] },
+      {
+        mode: 'grill',
+        context: { name: 'Ada', qa: [{ q: 'Big idea?', a: 'A racing game' }] },
+        messages: [],
+      },
       cookie,
     );
     expect(res.status).toBe(200);
@@ -239,7 +243,10 @@ describe('grill: transcript caps', () => {
       content: `${i}:${huge}`,
     }));
 
-    const res = await postGrill({ mode: 'grill', context: { name: 'Dex', qa: [] }, messages }, cookie);
+    const res = await postGrill(
+      { mode: 'grill', context: { name: 'Dex', qa: [] }, messages },
+      cookie,
+    );
     expect(res.status).toBe(200);
 
     const sent = captured!.messages;
@@ -292,7 +299,11 @@ describe('grill: not configured', () => {
       const joinRes = await noKey.request('/api/join', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ turnstileToken: TURNSTILE_VALID_TOKEN, username: 'gwen', password: PASSWORD }),
+        body: JSON.stringify({
+          turnstileToken: TURNSTILE_VALID_TOKEN,
+          username: 'gwen',
+          password: PASSWORD,
+        }),
       });
       expect(joinRes.status).toBe(201);
       await noKey.admitByUsername('gwen');

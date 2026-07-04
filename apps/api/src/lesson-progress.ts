@@ -167,7 +167,11 @@ export function createLessonProgressApp(deps: LessonProgressDeps): Hono<{ Variab
 
     if (!isValidLessonPair(lessonId, lessonType)) {
       return c.json(
-        { ok: false, error: 'invalid_lesson', message: 'Unknown lesson or mismatched lesson type.' },
+        {
+          ok: false,
+          error: 'invalid_lesson',
+          message: 'Unknown lesson or mismatched lesson type.',
+        },
         422,
       );
     }
@@ -224,7 +228,11 @@ export function createLessonProgressApp(deps: LessonProgressDeps): Hono<{ Variab
     const parsed = MigrateBody.safeParse(raw);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'bad_request', message: 'lessonId, lessonType and payload are required.' },
+        {
+          ok: false,
+          error: 'bad_request',
+          message: 'lessonId, lessonType and payload are required.',
+        },
         400,
       );
     }
@@ -232,7 +240,11 @@ export function createLessonProgressApp(deps: LessonProgressDeps): Hono<{ Variab
 
     if (!isValidLessonPair(lessonId, lessonType)) {
       return c.json(
-        { ok: false, error: 'invalid_lesson', message: 'Unknown lesson or mismatched lesson type.' },
+        {
+          ok: false,
+          error: 'invalid_lesson',
+          message: 'Unknown lesson or mismatched lesson type.',
+        },
         422,
       );
     }

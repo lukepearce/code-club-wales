@@ -48,8 +48,6 @@ export function bootstrap(
   organiserUsernames: readonly string[],
 ): BootstrapDecision {
   const candidate = normalize(username);
-  const isConfiguredOrganiser = organiserUsernames.some(
-    (name) => normalize(name) === candidate,
-  );
+  const isConfiguredOrganiser = organiserUsernames.some((name) => normalize(name) === candidate);
   return { is_organiser: isConfiguredOrganiser, admit: isConfiguredOrganiser };
 }

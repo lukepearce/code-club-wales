@@ -25,9 +25,7 @@ describe('api smoke', () => {
   });
 
   it('applied the schema (crew_member table exists and is empty)', async () => {
-    const result = await harness.db.execute(
-      sql`select count(*)::int as count from crew_member`,
-    );
+    const result = await harness.db.execute(sql`select count(*)::int as count from crew_member`);
     expect(result.rows[0]).toEqual({ count: 0 });
   });
 });

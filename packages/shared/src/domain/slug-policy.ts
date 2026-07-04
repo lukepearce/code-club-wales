@@ -64,10 +64,7 @@ const DEPLOYED_PERSONAL_SITES: readonly string[] = [
  * currently-deployed Personal sites. Compared against the NORMALISED candidate,
  * so casing and surrounding whitespace cannot smuggle one past the gate.
  */
-export const RESERVED_SLUGS: readonly string[] = [
-  ...RESERVED_INFRA,
-  ...DEPLOYED_PERSONAL_SITES,
-];
+export const RESERVED_SLUGS: readonly string[] = [...RESERVED_INFRA, ...DEPLOYED_PERSONAL_SITES];
 
 /**
  * Distinct, machine-readable reasons a slug candidate can be rejected. Callers
@@ -76,9 +73,7 @@ export const RESERVED_SLUGS: readonly string[] = [
 export type SlugErrorCode = 'too_short' | 'too_long' | 'invalid_format' | 'reserved';
 
 /** The result of validating a raw slug candidate. */
-export type SlugValidation =
-  | { ok: true; value: string }
-  | { ok: false; errors: SlugErrorCode[] };
+export type SlugValidation = { ok: true; value: string } | { ok: false; errors: SlugErrorCode[] };
 
 /**
  * Reduce a raw candidate to its single canonical form: surrounding whitespace
@@ -102,10 +97,7 @@ export function normalise(raw: string): string {
  * cannot collide. Each entry is normalised before comparison, so casing and
  * whitespace in the extra list cannot let a collision slip through.
  */
-export function validate(
-  raw: string,
-  extraReserved: readonly string[] = [],
-): SlugValidation {
+export function validate(raw: string, extraReserved: readonly string[] = []): SlugValidation {
   const value = normalise(raw);
   const errors: SlugErrorCode[] = [];
 
@@ -119,10 +111,7 @@ export function validate(
     errors.push('invalid_format');
   }
 
-  const reserved = new Set<string>([
-    ...RESERVED_SLUGS,
-    ...extraReserved.map(normalise),
-  ]);
+  const reserved = new Set<string>([...RESERVED_SLUGS, ...extraReserved.map(normalise)]);
   if (reserved.has(value)) {
     errors.push('reserved');
   }

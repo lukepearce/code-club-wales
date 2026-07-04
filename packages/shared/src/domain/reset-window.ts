@@ -27,9 +27,7 @@ export interface ResetWindowMember {
 }
 
 /** The outcome of consuming a window: either a cleared value to persist, or a refusal. */
-export type ConsumeResult =
-  | { ok: true; reset_allowed_until: null }
-  | { ok: false };
+export type ConsumeResult = { ok: true; reset_allowed_until: null } | { ok: false };
 
 /**
  * Open a window starting now: returns the instant the window will close,
