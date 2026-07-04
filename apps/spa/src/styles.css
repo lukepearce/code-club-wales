@@ -905,6 +905,117 @@ body {
   }
 }
 
+/* --- My Site: lifecycle status + Publish (with the embedded claim) ------- */
+
+.site-status {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow:
+    0 1px 0 rgba(28, 33, 81, 0.04),
+    0 10px 28px -10px rgba(28, 33, 81, 0.12);
+  padding: 14px 16px;
+  margin-top: 1.5rem;
+}
+
+.site-status-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.site-status-copy {
+  flex: 1;
+  min-width: 220px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.site-status-badge {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  border-radius: 2px;
+  padding: 4px 9px;
+  white-space: nowrap;
+  background: var(--paper-2);
+  color: var(--ink-2);
+}
+
+.site-status-badge.is-awaiting_verification {
+  background: var(--gold);
+  color: var(--ink);
+}
+
+.site-status-badge.is-live {
+  background: var(--sage);
+  color: #fff;
+}
+
+.site-status-notice {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--sage-deep);
+}
+
+.site-claim {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  max-width: 420px;
+}
+
+.site-claim-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* --- Organiser: the Verification queue (pending Revision previews) ------- */
+
+.verification-list {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.verification-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow:
+    0 1px 0 rgba(28, 33, 81, 0.04),
+    0 10px 28px -10px rgba(28, 33, 81, 0.12);
+  overflow: hidden;
+}
+
+.verification-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.verification-preview-frame {
+  display: block;
+  width: 100%;
+  height: 420px;
+  border: none;
+  background: #fff;
+}
+
 /* --- Footer ------------------------------------------------------------- */
 
 .app-foot {

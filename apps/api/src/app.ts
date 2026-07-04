@@ -325,18 +325,19 @@ export function createApp(config: AppConfig) {
   // non-Organisers).
   app.route('/api/organiser', createOrganiserApp({ auth: config.auth, db: config.db }));
 
-  // Personal-site slug surface: the signed-in member's claim + own-state read,
-  // and the Organiser-only Verification queue (verify / reject). Each audience is
-  // gated inside the sub-app — the member routes by a session, the Verification
-  // routes by the Organiser flag (403 for non-Organisers). Reuses auth + db from
-  // the config, so nothing new is threaded through AppConfig.
+  // Personal-site slug surface: the signed-in member's standalone "dibs on a
+  // name" claim. Instant and unreviewed — nothing enters any queue; the
+  // Verification queue lives under /api/site/verifications, fed by pending
+  // Revisions at first Publish. Reuses auth + db from the config, so nothing
+  // new is threaded through AppConfig.
   app.route('/api/slug', createSlugApp({ auth: config.auth, db: config.db }));
 
-  // Personal-site authoring surface: the signed-in member's own Draft
-  // (list/write + the sandboxed own-Draft preview), the Organiser-gated
-  // Revision preview, and the AI chat + prompt coach. Each audience is gated
-  // inside the sub-app; the chat's upstream fetch is injected via
-  // config.siteChat.fetch — production passes the platform fetch, tests a stub.
+  // Personal-site authoring surface: the signed-in member's own lifecycle
+  // state + Publish, their Draft (list/write + the sandboxed own-Draft
+  // preview), the AI chat + prompt coach, and the Organiser-gated Revision
+  // preview + Verification queue. Each audience is gated inside the sub-app;
+  // the chat's upstream fetch is injected via config.siteChat.fetch —
+  // production passes the platform fetch, tests a stub.
   app.route(
     '/api/site',
     createSiteApp({ auth: config.auth, db: config.db, chat: config.siteChat }),

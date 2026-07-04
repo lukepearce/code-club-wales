@@ -1,24 +1,32 @@
+import { validateSlug, type SlugErrorCode } from '@codeclub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Prism from 'prismjs';
 import 'prismjs/themes/prism.css';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   API_URL,
   DRAFT_FILES_QUERY_KEY,
   fetchDraftFiles,
+  fetchMySite,
   fetchSiteChat,
   freshStartSiteChat,
+  MY_SITE_QUERY_KEY,
+  publishSite,
   sendSiteChatMessage,
   SITE_CHAT_QUERY_KEY,
-  type DraftFile,
+  type MySite,
+  type PublishSiteResponse,
   type SiteChatCoach,
   type SiteChatMessage,
+  type DraftFile,
 } from './lib/api';
+import { personalSiteHost, slugReason } from './lib/personal-site';
 
 /**
- * /my-site — the member's window onto their Draft: the file list, a read-only
- * syntax-highlighted code view, the sandboxed live preview, and the AI chat
- * that edits the Draft (with the prompt coach).
+ * /my-site — the member's window onto their Draft: the lifecycle status +
+ * Publish flow, the file list, a read-only syntax-highlighted code view, the
+ * sandboxed live preview, and the AI chat that edits the Draft (with the
+ * prompt coach).
  *
  * The code view is READ-ONLY by design (CONTEXT.md): the kid can SEE their
  * files — watch style.css appear when the coach suggests extracting it — but
@@ -56,6 +64,238 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** The status badge label for each lifecycle state. */
+function statusLabel(status: MySite['status']): string {
+  switch (status) {
+    case 'unclaimed':
+      return 'Building — no name yet';
+    case 'building':
+      return 'Building';
+    case 'awaiting_verification':
+      return 'Awaiting verification';
+    case 'live':
+      return 'Live';
+  }
+}
+
+/** Friendly copy for a publish-policy refusal (the not_publishable reasons). */
+function publishPolicyCopy(reasons: string[] | undefined): string {
+  if (reasons?.includes('no_files')) {
+    return 'Your Draft is empty — build something with the coach first.';
+  }
+  return 'Your site needs an index.html home page before it can be published — ask the coach to make one.';
+}
+
+/**
+ * The status + Publish panel: building / awaiting verification / live (with
+ * the live URL), and the Publish flow. Publishing freezes the Draft into a
+ * Revision: a FIRST Publish waits for the Organiser's Verification; once
+ * verified, later Publishes go live instantly. When the member has no name
+ * yet, the claim step is EMBEDDED right here — validated live with the same
+ * shared slug-policy the API enforces (the server stays authoritative on
+ * uniqueness), so publishing walks straight through picking a name.
+ */
+function MySiteStatus() {
+  const queryClient = useQueryClient();
+  const siteQuery = useQuery({
+    queryKey: MY_SITE_QUERY_KEY,
+    queryFn: fetchMySite,
+    retry: false,
+  });
+  // The embedded claim step, revealed when a slugless member hits Publish.
+  const [claimOpen, setClaimOpen] = useState(false);
+  const [slug, setSlug] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const publish = useMutation({
+    mutationFn: publishSite,
+    onSuccess: (result: PublishSiteResponse) => {
+      if (result.ok) {
+        setClaimOpen(false);
+        setSlug('');
+        setNotice(
+          result.status === 'live'
+            ? `Published! Your site is live at ${personalSiteHost(result.slug)}.`
+            : 'Published! The Organiser will verify your site before it goes live.',
+        );
+      } else {
+        setNotice(null);
+        if (result.error === 'slug_required') setClaimOpen(true);
+      }
+      // The lifecycle state is server-truth — re-read it either way.
+      void queryClient.invalidateQueries({ queryKey: MY_SITE_QUERY_KEY });
+    },
+  });
+  const result = publish.data;
+
+  if (siteQuery.isPending) {
+    return (
+      <div className="site-status">
+        <p className="muted">Checking your site…</p>
+      </div>
+    );
+  }
+  if (siteQuery.error) {
+    return (
+      <div className="site-status">
+        <p className="muted">Could not load your site status. Refresh to try again.</p>
+      </div>
+    );
+  }
+
+  const site = siteQuery.data;
+  const host = site.slug ? personalSiteHost(site.slug) : null;
+
+  const statusCopy = (() => {
+    switch (site.status) {
+      case 'unclaimed':
+        return (
+          <>
+            Your Draft is private for now. Publishing puts it on the web — you pick your
+            site&rsquo;s name as part of your first Publish.
+          </>
+        );
+      case 'building':
+        return (
+          <>
+            Your name is <strong>{host}</strong>. Publish when you&rsquo;re ready — the Organiser
+            verifies your first Publish before it goes live.
+          </>
+        );
+      case 'awaiting_verification':
+        return (
+          <>
+            Waiting for the Organiser to verify <strong>{host}</strong>. You can keep building —
+            publishing again updates what they review.
+          </>
+        );
+      case 'live':
+        return (
+          <>
+            Your site is live at{' '}
+            <a href={`https://${host}`} target="_blank" rel="noreferrer">
+              {host}
+            </a>
+            . Publish again any time — changes go live straight away.
+          </>
+        );
+    }
+  })();
+
+  const buttonLabel = (() => {
+    if (publish.isPending) return 'Publishing…';
+    switch (site.status) {
+      case 'live':
+        return 'Publish changes';
+      case 'awaiting_verification':
+        return 'Publish again';
+      default:
+        return 'Publish';
+    }
+  })();
+
+  function onPublishClick() {
+    setNotice(null);
+    if (site.slug == null) {
+      setClaimOpen(true);
+      return;
+    }
+    publish.mutate({});
+  }
+
+  // The embedded claim step's live validation (the shared slug-policy).
+  const validation = slug.trim() !== '' ? validateSlug(slug) : null;
+  const liveErrors = validation && !validation.ok ? validation.errors : [];
+  const hostPreview = validation?.ok ? personalSiteHost(validation.value) : null;
+
+  function onClaimSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (validation?.ok && !publish.isPending) publish.mutate({ slug });
+  }
+
+  const refusal =
+    result && !result.ok && result.error !== 'slug_required' ? (
+      <div className="form-error" role="alert">
+        {result.error === 'not_publishable' ? (
+          <p>{publishPolicyCopy(result.reasons)}</p>
+        ) : result.reasons && result.reasons.length > 0 ? (
+          <ul>
+            {result.reasons.map((code) => (
+              <li key={code}>{slugReason(code as SlugErrorCode)}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>{result.message ?? 'Could not publish. Please try again.'}</p>
+        )}
+      </div>
+    ) : null;
+
+  return (
+    <div className="site-status">
+      <div className="site-status-row">
+        <span className={`site-status-badge is-${site.status}`}>{statusLabel(site.status)}</span>
+        <p className="site-status-copy">{statusCopy}</p>
+        {!claimOpen && (
+          <button
+            type="button"
+            onClick={onPublishClick}
+            disabled={publish.isPending || !site.publishable}
+          >
+            {buttonLabel}
+          </button>
+        )}
+      </div>
+
+      {!site.publishable && (
+        <p className="auth-note">
+          Publish unlocks once your Draft has an <strong>index.html</strong> home page — ask the
+          coach to make one.
+        </p>
+      )}
+
+      {claimOpen && site.slug == null && (
+        <form className="site-claim" onSubmit={onClaimSubmit}>
+          <label>
+            Pick your site&rsquo;s name
+            <input
+              value={slug}
+              onChange={(e) => setSlug(e.target.value)}
+              autoComplete="off"
+              placeholder="my-cool-game"
+              required
+            />
+          </label>
+          {hostPreview && (
+            <p className="auth-note">
+              Your site will live at <strong>{hostPreview}</strong>.
+            </p>
+          )}
+          {liveErrors.length > 0 && (
+            <div className="form-error" role="alert">
+              <ul>
+                {liveErrors.map((code) => (
+                  <li key={code}>{slugReason(code)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="site-claim-actions">
+            <button type="submit" disabled={validation?.ok !== true || publish.isPending}>
+              {publish.isPending ? 'Publishing…' : 'Claim name & publish'}
+            </button>
+            <button type="button" onClick={() => setClaimOpen(false)} disabled={publish.isPending}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {notice && <p className="site-status-notice">{notice}</p>}
+      {refusal}
+    </div>
+  );
 }
 
 /**
@@ -346,6 +586,8 @@ export function MySitePage() {
         This is your Draft — the private working copy of your Personal site. Chat with the coach to
         build it, browse the files, read the code, and watch it run in the preview.
       </p>
+
+      <MySiteStatus />
 
       {files.length === 0 ? (
         <p className="muted">

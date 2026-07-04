@@ -31,10 +31,10 @@ import { draftFileContent, revisionFileContent } from './site-store';
  *
  * The Draft gate resolves the CALLER's crew_member from the session and only
  * ever serves that member's files — no member id travels in the URL, so there
- * is nothing to tamper with. The Revision gate is the organiser.ts guard;
- * it is consumed by the Verification queue (a later slice) but ships and is
- * enforced here. File-response headers come from site-serving's
- * siteFileHeaders, so preview and live serving can never disagree on types.
+ * is nothing to tamper with. The Revision gate is the organiser.ts guard; the
+ * Verification queue (site.ts) reviews each PENDING Revision through it.
+ * File-response headers come from site-serving's siteFileHeaders, so preview
+ * and live serving can never disagree on types.
  */
 
 export interface SitePreviewDeps {

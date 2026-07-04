@@ -1,39 +1,62 @@
-import { contentTypeFor, validateSitePath, type SiteFileKind } from '@codeclub/shared';
-import { eq } from 'drizzle-orm';
+import {
+  contentTypeFor,
+  decideSiteAction,
+  deriveSiteState,
+  isOrganiser,
+  validatePublish,
+  validateSitePath,
+  validateSlug,
+  type SiteFileKind,
+  type SiteState,
+} from '@codeclub/shared';
+import { and, eq, isNotNull, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Auth } from './auth';
 import type { Database } from './db/client';
-import { crewMember } from './db/schema';
+import { crewMember, siteRevision, user as userTable } from './db/schema';
 import { createSiteChatApp, type SiteChatConfig, type SiteChatFetch } from './site-chat';
 import { createDraftPreviewApp, createRevisionPreviewApp } from './site-preview';
-import { listDraftFiles, putDraftFile } from './site-store';
+import { listDraftFiles, listDraftPaths, putDraftFile, snapshotDraft } from './site-store';
 
 /**
- * site — the Personal-site authoring surface: the signed-in member's Draft.
+ * site — the Personal-site authoring surface: the signed-in member's Draft
+ * and lifecycle, plus the Organiser's Verification queue.
  *
- *   GET /api/site/draft                    the member's own Draft file list
- *   PUT /api/site/draft/files/:path        create/replace one Draft file
- *   … /api/site/preview/*                  own-Draft sandboxed preview  (site-preview.ts)
- *   … /api/site/revisions/*                Organiser Revision preview   (site-preview.ts)
- *   … /api/site/chat*                      the AI chat + prompt coach   (site-chat.ts)
+ *   GET  /api/site                          the member's own lifecycle state
+ *   POST /api/site/publish                  freeze the Draft into a Revision
+ *   GET  /api/site/draft                    the member's own Draft file list
+ *   PUT  /api/site/draft/files/:path        create/replace one Draft file
+ *   …    /api/site/preview/*                own-Draft sandboxed preview  (site-preview.ts)
+ *   …    /api/site/revisions/*              Organiser Revision preview   (site-preview.ts)
+ *   …    /api/site/chat*                    the AI chat + prompt coach   (site-chat.ts)
+ *   GET  /api/site/verifications/pending    Organiser: pending Revisions
+ *   POST /api/site/verifications/:userId/verify   Organiser: live ← pending
+ *   POST /api/site/verifications/:userId/reject   Organiser: clear pending only
  *
  * BUILD-FIRST (CONTEXT.md): a Draft exists independently of a slug — any
- * admitted member can build, and nothing here reads or requires
- * crew_member.slug. The member routes are session-gated inline (a session
- * only ever exists for an ADMITTED member, so that IS the gate; the slug.ts
- * pattern) and always act on the SESSION's own crew_member — a write can
- * never land in another member's Draft.
+ * admitted member can build. First Publish requires a name, so the publish
+ * route EMBEDS the claim step (body `{ slug }`) when the member is unclaimed,
+ * with the exact error contract of the standalone /api/slug/claim. The member
+ * routes are session-gated inline (a session only ever exists for an ADMITTED
+ * member, so that IS the gate) and always act on the SESSION's own
+ * crew_member.
  *
- * Every write goes through the store's putDraftFile, which runs the shared
- * site-file-policy itself — the route only picks the body contract from the
- * file's kind (text arrives as JSON `{ content }`, the AI-editable form;
- * images arrive as raw request bytes, the upload form) and translates the
- * store's refusal codes into the house 422 shape.
+ * The lifecycle is the shared site-lifecycle machine: publish from building
+ * freezes the Draft as the PENDING Revision and enters the Organiser's
+ * Verification queue; publish while live re-points the live Revision
+ * instantly. Verification reviews the frozen pending Revision (via the
+ * Revision preview), never the Draft: verify moves it live and stamps
+ * slug_verified_at ("live and advertised"); reject clears the pending pointer
+ * ONLY — the member keeps name and Draft and returns to the editor. The
+ * queue is fed by pending Revisions alone; claiming a slug enqueues nothing.
+ *
+ * Every write goes through the store's gates (putDraftFile's file policy,
+ * snapshotDraft's publish policy) — the routes only translate refusal codes
+ * into the house 422 shape.
  *
  * Mounted by the main app at /api/site, so the parent's CORS middleware
- * (/api/*) already applies. The lifecycle routes (own state, publish) and the
- * Verification actions land here in a later slice.
+ * (/api/*) already applies.
  */
 
 export interface SiteDeps {
@@ -55,9 +78,49 @@ export interface DraftFileView {
   content?: string;
 }
 
+/** The member's own lifecycle state, as My Site and the account page render it. */
+export interface SiteView {
+  status: SiteState;
+  slug: string | null;
+  slugClaimedAt: string | null;
+  slugVerifiedAt: string | null;
+  /** Whether the Draft passes the publish policy (has files + an index.html). */
+  publishable: boolean;
+  pendingRevisionId: string | null;
+  liveRevisionId: string | null;
+}
+
+/** A pending Revision as the Organiser Verification queue renders it. */
+export interface PendingSiteVerificationView {
+  userId: string;
+  username: string | null;
+  displayUsername: string | null;
+  displayName: string;
+  slug: string;
+  /** The frozen Revision under review — drives the Organiser's preview iframe. */
+  revisionId: string;
+  /** When the member hit Publish (the pending Revision's creation instant). */
+  publishRequestedAt: string;
+}
+
+/** The member's own crew_member lifecycle slice, resolved from the session. */
+interface MemberSiteRow {
+  id: string;
+  slug: string | null;
+  slug_claimed_at: Date | null;
+  slug_verified_at: Date | null;
+  pending_revision_id: string | null;
+  live_revision_id: string | null;
+}
+
 /** PUT body for a TEXT file: the whole new contents (full-file replace). */
 const PutTextBody = z.object({
   content: z.string(),
+});
+
+/** POST /publish body: the slug candidate for the embedded claim (unclaimed only). */
+const PublishBody = z.object({
+  slug: z.string().optional(),
 });
 
 export function createSiteApp(deps: SiteDeps): Hono {
@@ -65,16 +128,174 @@ export function createSiteApp(deps: SiteDeps): Hono {
 
   /** Resolve the caller's own crew_member id, or null when signed out. */
   async function resolveMemberId(headers: Headers): Promise<string | null> {
+    return (await resolveMemberSite(headers))?.id ?? null;
+  }
+
+  /** Resolve the caller's own crew_member lifecycle slice, or null when signed out. */
+  async function resolveMemberSite(headers: Headers): Promise<MemberSiteRow | null> {
     const authed = await deps.auth.api.getSession({ headers });
     const userId = authed?.user.id;
     if (!userId) return null;
     const rows = await deps.db
-      .select({ id: crewMember.id })
+      .select({
+        id: crewMember.id,
+        slug: crewMember.slug,
+        slug_claimed_at: crewMember.slug_claimed_at,
+        slug_verified_at: crewMember.slug_verified_at,
+        pending_revision_id: crewMember.pending_revision_id,
+        live_revision_id: crewMember.live_revision_id,
+      })
       .from(crewMember)
       .where(eq(crewMember.user_id, userId))
       .limit(1);
-    return rows[0]?.id ?? null;
+    return rows[0] ?? null;
   }
+
+  // The member's own lifecycle state — status is derived by the shared
+  // machine from slug + pointers (never from slug_verified_at, so pre-rewire
+  // rows with an orphaned verified stamp read as building), and publishable
+  // reflects the shared publish policy against the current Draft.
+  app.get('/', async (c) => {
+    const member = await resolveMemberSite(c.req.raw.headers);
+    if (!member) {
+      return c.json(
+        { ok: false, error: 'unauthenticated', message: 'Sign in to see your Personal site.' },
+        401,
+      );
+    }
+
+    const paths = await listDraftPaths(deps.db, member.id);
+    const view: SiteView = {
+      status: deriveSiteState(member),
+      slug: member.slug,
+      slugClaimedAt: member.slug_claimed_at ? member.slug_claimed_at.toISOString() : null,
+      slugVerifiedAt: member.slug_verified_at ? member.slug_verified_at.toISOString() : null,
+      publishable: validatePublish(paths).ok,
+      pendingRevisionId: member.pending_revision_id,
+      liveRevisionId: member.live_revision_id,
+    };
+    return c.json({ ok: true, site: view }, 200);
+  });
+
+  // Publish: freeze the Draft into an immutable Revision and let the shared
+  // lifecycle machine say where it points — building enters Verification
+  // (pending), live re-points instantly. When the member has no slug the
+  // claim step is EMBEDDED here: body `{ slug }` runs the same slug-policy +
+  // uniqueness checks as /api/slug/claim, with the same distinct error codes
+  // (invalid_slug / reserved / slug_taken), then the publish proceeds.
+  app.post('/publish', async (c) => {
+    const member = await resolveMemberSite(c.req.raw.headers);
+    if (!member) {
+      return c.json(
+        { ok: false, error: 'unauthenticated', message: 'Sign in to publish your site.' },
+        401,
+      );
+    }
+
+    // An empty body means "publish as I am" — only the embedded claim needs
+    // a payload, so JSON is parsed leniently when absent.
+    const text = await c.req.text();
+    let raw: unknown = {};
+    if (text.trim() !== '') {
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        return c.json({ ok: false, error: 'bad_request', message: 'Invalid JSON.' }, 400);
+      }
+    }
+    const parsed = PublishBody.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'bad_request', message: 'slug must be a string.' }, 400);
+    }
+
+    // Publish-readiness FIRST, so a doomed publish never claims a name as a
+    // side effect. snapshotDraft re-checks inside its transaction — this
+    // pre-check just orders the refusals.
+    const paths = await listDraftPaths(deps.db, member.id);
+    const publishable = validatePublish(paths);
+    if (!publishable.ok) {
+      return c.json({ ok: false, error: 'not_publishable', reasons: publishable.errors }, 422);
+    }
+
+    // The embedded claim step (lifecycle: claim is only allowed while
+    // unclaimed, and publish from unclaimed is refused with slug_required).
+    if (member.slug == null) {
+      const candidate = parsed.data.slug;
+      if (candidate == null || candidate.trim() === '') {
+        return c.json(
+          {
+            ok: false,
+            error: 'slug_required',
+            message: 'Claim a name for your Personal site to publish it.',
+          },
+          422,
+        );
+      }
+
+      // Reserved is validated by the STATIC denylist here (no extraReserved),
+      // so a reserved slug and a taken slug stay distinguishable — the exact
+      // /api/slug/claim contract.
+      const validation = validateSlug(candidate);
+      if (!validation.ok) {
+        if (validation.errors.includes('reserved')) {
+          return c.json(
+            {
+              ok: false,
+              error: 'reserved',
+              message: 'That name is reserved. Please choose another.',
+              reasons: validation.errors,
+            },
+            422,
+          );
+        }
+        return c.json({ ok: false, error: 'invalid_slug', reasons: validation.errors }, 422);
+      }
+
+      const clash = await deps.db
+        .select({ id: crewMember.id })
+        .from(crewMember)
+        .where(and(eq(crewMember.slug, validation.value), ne(crewMember.id, member.id)))
+        .limit(1);
+      if (clash[0]) {
+        return c.json(
+          {
+            ok: false,
+            error: 'slug_taken',
+            message: 'That Personal-site name is already taken. Please choose another.',
+          },
+          409,
+        );
+      }
+
+      const now = new Date();
+      await deps.db
+        .update(crewMember)
+        .set({ slug: validation.value, slug_claimed_at: now, updated_at: now })
+        .where(eq(crewMember.id, member.id));
+      member.slug = validation.value;
+    }
+
+    const decision = decideSiteAction(deriveSiteState(member), 'publish');
+    if (!decision.allowed) {
+      // Unreachable after the claim step above; kept so a lifecycle change
+      // fails closed with its machine-readable reason.
+      return c.json({ ok: false, error: decision.reason }, 422);
+    }
+
+    const snapshot = await snapshotDraft(
+      deps.db,
+      member.id,
+      decision.next === 'live' ? 'live' : 'pending',
+    );
+    if (!snapshot.ok) {
+      return c.json({ ok: false, error: 'not_publishable', reasons: snapshot.errors }, 422);
+    }
+
+    return c.json(
+      { ok: true, status: decision.next, revisionId: snapshot.revisionId, slug: member.slug },
+      200,
+    );
+  });
 
   // The member's own Draft, as a file list. Text files carry their contents
   // (the read-only code view renders them); images are listed by name/size
@@ -167,6 +388,11 @@ export function createSiteApp(deps: SiteDeps): Hono {
   app.route('/preview', createDraftPreviewApp({ auth: deps.auth, db: deps.db }));
   app.route('/revisions', createRevisionPreviewApp({ auth: deps.auth, db: deps.db }));
 
+  // The Organiser-only Verification queue, fed by pending Revisions. Mounted
+  // under /verifications so its '*' Organiser gate never touches the member
+  // routes above.
+  app.route('/verifications', createSiteVerificationApp(deps));
+
   // The AI chat that edits the Draft + the prompt coach. Session-gated inside
   // the sub-app; every model edit re-enters putDraftFile's policy gate, so
   // chat can never write what a member couldn't.
@@ -184,3 +410,144 @@ export function createSiteApp(deps: SiteDeps): Hono {
 }
 
 export type SiteApp = ReturnType<typeof createSiteApp>;
+
+/**
+ * The Organiser-only Verification sub-app. Same guard as organiser.ts: a
+ * valid session whose crew_member carries the Organiser flag; every other
+ * caller is refused with 403. This is VERIFICATION of a Personal site —
+ * the Organiser reviews the frozen PENDING Revision (name and content
+ * together, in the sandboxed Revision preview), never the live Draft.
+ */
+function createSiteVerificationApp(deps: SiteDeps): Hono {
+  const app = new Hono();
+
+  app.use('*', async (c, next) => {
+    const authed = await deps.auth.api.getSession({ headers: c.req.raw.headers });
+    const userId = authed?.user.id;
+    if (userId) {
+      const rows = await deps.db
+        .select({ is_organiser: crewMember.is_organiser })
+        .from(crewMember)
+        .where(eq(crewMember.user_id, userId))
+        .limit(1);
+      const member = rows[0];
+      if (member && isOrganiser(member)) {
+        await next();
+        return;
+      }
+    }
+    return c.json({ ok: false, error: 'forbidden', message: 'Organisers only.' }, 403);
+  });
+
+  /** A member's lifecycle slice by Better Auth user id (the route param). */
+  async function memberByUserId(userId: string) {
+    const rows = await deps.db
+      .select({
+        id: crewMember.id,
+        slug: crewMember.slug,
+        pending_revision_id: crewMember.pending_revision_id,
+        live_revision_id: crewMember.live_revision_id,
+      })
+      .from(crewMember)
+      .where(eq(crewMember.user_id, userId))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  // Every member with a Revision awaiting Verification, oldest Publish first.
+  // Fed by the pending pointer ONLY — a claimed slug with no Publish is the
+  // member still building, and never appears here.
+  app.get('/pending', async (c) => {
+    const rows = await deps.db
+      .select({
+        userId: crewMember.user_id,
+        username: userTable.username,
+        displayUsername: userTable.displayUsername,
+        displayName: crewMember.display_name,
+        slug: crewMember.slug,
+        revisionId: crewMember.pending_revision_id,
+        publishRequestedAt: siteRevision.created_at,
+      })
+      .from(crewMember)
+      .innerJoin(userTable, eq(userTable.id, crewMember.user_id))
+      .innerJoin(siteRevision, eq(siteRevision.id, crewMember.pending_revision_id))
+      .where(isNotNull(crewMember.pending_revision_id))
+      .orderBy(siteRevision.created_at);
+
+    const pending: PendingSiteVerificationView[] = rows.map((r) => ({
+      userId: r.userId,
+      username: r.username,
+      displayUsername: r.displayUsername,
+      displayName: r.displayName,
+      // Non-null in every awaiting_verification row (publish requires a slug).
+      slug: r.slug ?? '',
+      // Non-null by the inner join on the pending pointer.
+      revisionId: r.revisionId ?? '',
+      publishRequestedAt: r.publishRequestedAt.toISOString(),
+    }));
+
+    return c.json({ ok: true, pending }, 200);
+  });
+
+  // Verify: the pending Revision goes live — live ← pending, pending cleared,
+  // slug_verified_at stamped ("live and advertised", the serving invariant's
+  // partner). Refused with the machine's reason when nothing is pending.
+  app.post('/:userId/verify', async (c) => {
+    const member = await memberByUserId(c.req.param('userId'));
+    if (!member) {
+      return c.json({ ok: false, error: 'not_found', message: 'No such member.' }, 404);
+    }
+    const decision = decideSiteAction(deriveSiteState(member), 'verify');
+    if (!decision.allowed) {
+      return c.json(
+        {
+          ok: false,
+          error: decision.reason,
+          message: 'This member has nothing awaiting Verification.',
+        },
+        409,
+      );
+    }
+
+    const now = new Date();
+    await deps.db
+      .update(crewMember)
+      .set({
+        live_revision_id: member.pending_revision_id,
+        pending_revision_id: null,
+        slug_verified_at: now,
+        updated_at: now,
+      })
+      .where(eq(crewMember.id, member.id));
+    return c.json({ ok: true }, 200);
+  });
+
+  // Reject: refuse the CONTENT, keep the name — clear the pending pointer
+  // ONLY. The slug, the claimed stamp, and the whole Draft survive, so the
+  // member returns to the editor exactly where they left off (building).
+  app.post('/:userId/reject', async (c) => {
+    const member = await memberByUserId(c.req.param('userId'));
+    if (!member) {
+      return c.json({ ok: false, error: 'not_found', message: 'No such member.' }, 404);
+    }
+    const decision = decideSiteAction(deriveSiteState(member), 'reject');
+    if (!decision.allowed) {
+      return c.json(
+        {
+          ok: false,
+          error: decision.reason,
+          message: 'This member has nothing awaiting Verification.',
+        },
+        409,
+      );
+    }
+
+    await deps.db
+      .update(crewMember)
+      .set({ pending_revision_id: null, updated_at: new Date() })
+      .where(eq(crewMember.id, member.id));
+    return c.json({ ok: true }, 200);
+  });
+
+  return app;
+}

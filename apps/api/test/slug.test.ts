@@ -4,23 +4,25 @@ import { crewMember, user as userTable } from '../src/db/schema';
 import { setupTestApp, type TestHarness, TURNSTILE_VALID_TOKEN } from './harness';
 
 /**
- * Personal-site slug slice.
+ * Personal-site slug claim.
  *
- * A Crew member CLAIMS a slug (session-gated); the Organiser VERIFIES it before
- * it is advertised at `<slug>.codeclub.wales`. These integration tests drive the
- * real Hono app + Better Auth against an ephemeral Postgres and assert the
- * contract: signed-out 401; claim happy path (stamps slug + slug_claimed_at);
- * invalid format; reserved (incl. 'my' and 'alex-c'); duplicate slug; a second
- * claim by the same member refused; the Organiser verify + reject flows; and a
- * non-Organiser refused the Verification routes with 403.
+ * Claiming a slug is INSTANT and UNREVIEWED: the shared slug-policy's format
+ * rules + reserved denylist are the only checks, and a claim enqueues NOTHING
+ * — the Verification queue (/api/site/verifications) is fed by pending
+ * Revisions at first Publish, never by claims. These integration tests drive
+ * the real Hono app + Better Auth against an ephemeral Postgres and assert
+ * the contract: signed-out 401; claim happy path (stamps slug +
+ * slug_claimed_at, state building, queue untouched); invalid format; reserved
+ * (incl. 'my' and 'alex-c'); duplicate slug; a second claim by the same
+ * member refused; and the claim-era verification routes GONE from /api/slug.
  */
 
 const ORGANISER_USERNAMES = ['orla'];
 const PASSWORD = 'correct-horse-battery';
 
 let h: TestHarness;
-// The auto-admitted Organiser's session cookie, captured in beforeAll and reused
-// to authenticate the Organiser-only Verification requests.
+// The auto-admitted Organiser's session cookie, captured in beforeAll and used
+// to read the (new) Verification queue when asserting a claim enqueues nothing.
 let organiserCookie = '';
 
 beforeAll(async () => {
@@ -82,10 +84,6 @@ function jsonHeaders(cookie?: string): Record<string, string> {
     : { 'content-type': 'application/json' };
 }
 
-function getMySlug(cookie?: string): Promise<Response> {
-  return h.request('/api/slug', { headers: cookie ? { cookie } : {} });
-}
-
 function claimSlug(body: Record<string, unknown>, cookie?: string): Promise<Response> {
   return h.request('/api/slug/claim', {
     method: 'POST',
@@ -94,25 +92,12 @@ function claimSlug(body: Record<string, unknown>, cookie?: string): Promise<Resp
   });
 }
 
-function listPending(cookie?: string): Promise<Response> {
-  return h.request(
-    '/api/slug/verifications/pending',
-    cookie ? { headers: { cookie } } : undefined,
-  );
+function getMySite(cookie: string): Promise<Response> {
+  return h.request('/api/site', { headers: { cookie } });
 }
 
-function verify(userId: string, cookie?: string): Promise<Response> {
-  return h.request(`/api/slug/verifications/${userId}/verify`, {
-    method: 'POST',
-    headers: cookie ? { cookie } : {},
-  });
-}
-
-function reject(userId: string, cookie?: string): Promise<Response> {
-  return h.request(`/api/slug/verifications/${userId}/reject`, {
-    method: 'POST',
-    headers: cookie ? { cookie } : {},
-  });
+function listPendingVerifications(cookie: string): Promise<Response> {
+  return h.request('/api/site/verifications/pending', { headers: { cookie } });
 }
 
 async function memberByUsername(username: string) {
@@ -133,15 +118,6 @@ async function memberByUsername(username: string) {
 
 // --- response shapes --------------------------------------------------------
 
-interface PersonalSiteResponse {
-  ok: boolean;
-  personalSite: {
-    slug: string | null;
-    slugClaimedAt: string | null;
-    slugVerifiedAt: string | null;
-    status: 'unclaimed' | 'awaiting_verification' | 'verified';
-  };
-}
 interface ClaimResponse {
   ok: boolean;
   slug?: string;
@@ -150,24 +126,19 @@ interface ClaimResponse {
   reasons?: string[];
   message?: string;
 }
+interface SiteResponse {
+  ok: boolean;
+  site: { status: string; slug: string | null };
+}
 interface PendingResponse {
   ok: boolean;
-  pending: Array<{
-    userId: string;
-    username: string | null;
-    displayUsername: string | null;
-    displayName: string;
-    slug: string;
-    slugClaimedAt: string | null;
-  }>;
+  pending: Array<{ userId: string; slug: string }>;
 }
 
 // --- tests ------------------------------------------------------------------
 
 describe('slug: signed out', () => {
-  it('refuses the own-state read and the claim with 401 when there is no session', async () => {
-    expect((await getMySlug()).status).toBe(401);
-
+  it('refuses the claim with 401 when there is no session', async () => {
     const claim = await claimSlug({ slug: 'cool-site' });
     expect(claim.status).toBe(401);
     expect(((await claim.json()) as ClaimResponse).error).toBe('unauthenticated');
@@ -175,13 +146,12 @@ describe('slug: signed out', () => {
 });
 
 describe('slug: claim', () => {
-  it('claims a slug: stamps slug + slug_claimed_at; state becomes awaiting_verification', async () => {
+  it('claims a slug instantly: stamps slug + slug_claimed_at, state building, queue untouched', async () => {
     const cookie = await joinAdmittedSignedIn('ada');
 
     // Before: unclaimed.
-    const before = await getMySlug(cookie);
-    expect(before.status).toBe(200);
-    expect(((await before.json()) as PersonalSiteResponse).personalSite.status).toBe('unclaimed');
+    const before = (await (await getMySite(cookie)).json()) as SiteResponse;
+    expect(before.site.status).toBe('unclaimed');
 
     const res = await claimSlug({ slug: 'ada-games' }, cookie);
     expect(res.status).toBe(200);
@@ -190,23 +160,32 @@ describe('slug: claim', () => {
     expect(body.slug).toBe('ada-games');
     expect(body.slugClaimedAt).toBeTruthy();
 
-    // DB: slug + slug_claimed_at stamped, not yet verified.
+    // DB: slug + slug_claimed_at stamped; never verified at claim time.
     const member = await memberByUsername('ada');
     expect(member?.slug).toBe('ada-games');
     expect(member?.slug_claimed_at).not.toBeNull();
     expect(member?.slug_verified_at).toBeNull();
+    expect(member?.pending_revision_id).toBeNull();
 
-    // Own-state read now reports awaiting verification.
-    const after = (await (await getMySlug(cookie)).json()) as PersonalSiteResponse;
-    expect(after.personalSite.status).toBe('awaiting_verification');
-    expect(after.personalSite.slug).toBe('ada-games');
+    // The member is BUILDING — claiming is instant and unreviewed.
+    const after = (await (await getMySite(cookie)).json()) as SiteResponse;
+    expect(after.site.status).toBe('building');
+    expect(after.site.slug).toBe('ada-games');
+
+    // And the Verification queue is untouched: nothing is pending until a
+    // first Publish arrives (the claim-time queue was the old model).
+    const adaId = await h.userIdByUsername('ada');
+    const pendingRes = await listPendingVerifications(organiserCookie);
+    expect(pendingRes.status).toBe(200);
+    const pending = (await pendingRes.json()) as PendingResponse;
+    expect(pending.pending.find((p) => p.userId === adaId)).toBeUndefined();
   });
 
   it('normalises the claim (trims + lowercases) before persisting', async () => {
     const cookie = await joinAdmittedSignedIn('ben');
     const res = await claimSlug({ slug: '  Ben-Builds  ' }, cookie);
     expect(res.status).toBe(200);
-    expect((await res.json() as ClaimResponse).slug).toBe('ben-builds');
+    expect(((await res.json()) as ClaimResponse).slug).toBe('ben-builds');
     expect((await memberByUsername('ben'))?.slug).toBe('ben-builds');
   });
 
@@ -262,70 +241,28 @@ describe('slug: claim', () => {
   });
 });
 
-describe('slug: Organiser Verification surface', () => {
-  it('lists a pending claim, verifies it (stamps slug_verified_at), and drops it from pending', async () => {
-    const cookie = await joinAdmittedSignedIn('gwen');
-    await claimSlug({ slug: 'gwen-world' }, cookie);
-    const gwenId = await h.userIdByUsername('gwen');
-
-    // The claim appears in the pending queue.
-    const pendingRes = await listPending(organiserCookie);
-    expect(pendingRes.status).toBe(200);
-    const pending = (await pendingRes.json()) as PendingResponse;
-    expect(pending.pending.find((p) => p.userId === gwenId)?.slug).toBe('gwen-world');
-
-    // Verify it.
-    const verified = await verify(gwenId, organiserCookie);
-    expect(verified.status).toBe(200);
-    expect((await memberByUsername('gwen'))?.slug_verified_at).not.toBeNull();
-
-    // Dropped from pending; the member's own state reads verified.
-    const after = (await (await listPending(organiserCookie)).json()) as PendingResponse;
-    expect(after.pending.find((p) => p.userId === gwenId)).toBeUndefined();
-    const state = (await (await getMySlug(cookie)).json()) as PersonalSiteResponse;
-    expect(state.personalSite.status).toBe('verified');
-  });
-
-  it('rejects a claim: clears slug + slug_claimed_at, returning the member to unclaimed', async () => {
-    const cookie = await joinAdmittedSignedIn('huw');
-    await claimSlug({ slug: 'huw-quest' }, cookie);
-    const huwId = await h.userIdByUsername('huw');
-
-    const res = await reject(huwId, organiserCookie);
-    expect(res.status).toBe(200);
-
-    const member = await memberByUsername('huw');
-    expect(member?.slug).toBeNull();
-    expect(member?.slug_claimed_at).toBeNull();
-
-    // No longer pending, and the member may claim a fresh slug.
-    const after = (await (await listPending(organiserCookie)).json()) as PendingResponse;
-    expect(after.pending.find((p) => p.userId === huwId)).toBeUndefined();
-    expect((await claimSlug({ slug: 'huw-again' }, cookie)).status).toBe(200);
-  });
-
-  it('refuses to verify a member who has not claimed a slug (409 no_slug)', async () => {
-    const cookie = await joinAdmittedSignedIn('isla');
-    void cookie; // isla never claims
-    const islaId = await h.userIdByUsername('isla');
-    const res = await verify(islaId, organiserCookie);
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as ClaimResponse).error).toBe('no_slug');
-  });
-
-  it('refuses the Verification routes to a non-Organiser (and anonymous) with 403', async () => {
-    const normoCookie = await joinAdmittedSignedIn('normo');
-    const normoId = await h.userIdByUsername('normo');
-
-    // Anonymous (no session).
-    expect((await listPending()).status).toBe(403);
-
-    // Signed in, but not an Organiser — every Verification route refuses.
-    expect((await listPending(normoCookie)).status).toBe(403);
-    expect((await verify(normoId, normoCookie)).status).toBe(403);
-    expect((await reject(normoId, normoCookie)).status).toBe(403);
-
-    // Sanity: the Organiser IS allowed through the same guard.
-    expect((await listPending(organiserCookie)).status).toBe(200);
+describe('slug: the claim-era verification surface is gone', () => {
+  it('no longer serves the old own-state read or the old Verification routes', async () => {
+    // The member's own state moved to GET /api/site; the Verification queue
+    // moved to /api/site/verifications, fed by pending Revisions only.
+    expect((await h.request('/api/slug', { headers: { cookie: organiserCookie } })).status).toBe(
+      404,
+    );
+    expect(
+      (
+        await h.request('/api/slug/verifications/pending', {
+          headers: { cookie: organiserCookie },
+        })
+      ).status,
+    ).toBe(404);
+    const orlaId = await h.userIdByUsername('orla');
+    expect(
+      (
+        await h.request(`/api/slug/verifications/${orlaId}/verify`, {
+          method: 'POST',
+          headers: { cookie: organiserCookie },
+        })
+      ).status,
+    ).toBe(404);
   });
 });

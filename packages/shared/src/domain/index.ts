@@ -10,6 +10,7 @@
 //   lesson-progress.ts   lesson progress tracking policy
 //   slug-policy.ts       normalize / validate slugs
 //   site-file-policy.ts  Personal-site flat-file rules: paths, kinds, caps
+//   site-lifecycle.ts    the Personal-site state machine (states + actions)
 //   chat-contract.ts     tolerant parsing of the site-chat model's turn
 //
 // Each module is re-exported below so apps can import the whole domain surface
@@ -23,6 +24,7 @@ export * from './reset-window.js';
 export * from './turnstile.js';
 export * from './lesson-progress.js';
 export * from './site-file-policy.js';
+export * from './site-lifecycle.js';
 export * from './chat-contract.js';
 export {
   RESERVED_SLUGS,

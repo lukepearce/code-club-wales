@@ -212,37 +212,43 @@ export function allowMemberReset(userId: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Personal-site slug — the signed-in member's own claim + state (session-gated),
-// and the Organiser-only Verification queue. Claiming a slug is a post-Admission
-// action; the Organiser then VERIFIES the Personal site before it is advertised
-// at `<slug>.codeclub.wales`.
+// Personal-site lifecycle — the signed-in member's own state (session-gated),
+// the Publish flow (with its embedded claim step), the standalone "dibs on a
+// name" claim, and the Organiser-only Verification queue. The lifecycle is
+// four states: unclaimed → building (claimed) → awaiting verification (first
+// Publish) → live. Claiming is instant and unreviewed; the Verification queue
+// is fed by pending Revisions at first Publish, never by claims.
 // ---------------------------------------------------------------------------
 
-/** The three states of a member's Personal-site slug (mirrors the API). */
-export type PersonalSiteStatus = 'unclaimed' | 'awaiting_verification' | 'verified';
+/** The four lifecycle states of a member's Personal site (mirrors the API). */
+export type SiteStatus = 'unclaimed' | 'building' | 'awaiting_verification' | 'live';
 
-/** The signed-in member's own Personal-site state. */
-export interface PersonalSiteState {
+/** The signed-in member's own Personal-site lifecycle state (mirrors SiteView). */
+export interface MySite {
+  status: SiteStatus;
   slug: string | null;
   slugClaimedAt: string | null;
   slugVerifiedAt: string | null;
-  status: PersonalSiteStatus;
+  /** Whether the Draft passes the publish policy (has files + an index.html). */
+  publishable: boolean;
+  pendingRevisionId: string | null;
+  liveRevisionId: string | null;
 }
 
-/** TanStack Query key for the member's own Personal-site state (account page). */
-export const PERSONAL_SITE_QUERY_KEY = ['personal-site'] as const;
+/** TanStack Query key for the member's own site state (account page + My Site). */
+export const MY_SITE_QUERY_KEY = ['site', 'state'] as const;
 
-/** GET /api/slug — the signed-in member's own Personal-site state. Throws on error. */
-export async function fetchPersonalSite(): Promise<PersonalSiteState> {
-  const res = await fetch(`${API_URL}/api/slug`, {
+/** GET /api/site — the signed-in member's own lifecycle state. Throws on error. */
+export async function fetchMySite(): Promise<MySite> {
+  const res = await fetch(`${API_URL}/api/site`, {
     credentials: 'include',
     headers: { 'content-type': 'application/json' },
   });
   if (!res.ok) {
     throw new Error('Could not load your Personal site.');
   }
-  const body = (await res.json()) as { ok: true; personalSite: PersonalSiteState };
-  return body.personalSite;
+  const body = (await res.json()) as { ok: true; site: MySite };
+  return body.site;
 }
 
 export type ClaimSlugResponse =
@@ -250,8 +256,9 @@ export type ClaimSlugResponse =
   | { ok: false; error: string; reasons?: string[]; message?: string };
 
 /**
- * POST /api/slug/claim. Resolves to the parsed body (never throws on HTTP
- * status), so the claim form can surface reserved/taken/invalid reasons inline.
+ * POST /api/slug/claim — the standalone "dibs on a name" claim. Resolves to
+ * the parsed body (never throws on HTTP status), so the claim form can
+ * surface reserved/taken/invalid reasons inline.
  */
 export async function claimPersonalSite(input: { slug: string }): Promise<ClaimSlugResponse> {
   try {
@@ -267,22 +274,50 @@ export async function claimPersonalSite(input: { slug: string }): Promise<ClaimS
   }
 }
 
-/** A pending Personal-site claim as the Organiser Verification list renders it. */
+export type PublishSiteResponse =
+  | { ok: true; status: SiteStatus; revisionId: string; slug: string }
+  | { ok: false; error: string; reasons?: string[]; message?: string };
+
+/**
+ * POST /api/site/publish — freeze the Draft into a Revision. Pass `slug` for
+ * the embedded claim step when the member has no name yet; the server answers
+ * with the same invalid_slug / reserved / slug_taken codes as the standalone
+ * claim. Resolves to the parsed body (never throws on HTTP status), so the
+ * publish flow can render every refusal inline.
+ */
+export async function publishSite(input: { slug?: string }): Promise<PublishSiteResponse> {
+  try {
+    const res = await fetch(`${API_URL}/api/site/publish`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    return (await res.json()) as PublishSiteResponse;
+  } catch {
+    return { ok: false, error: 'network', message: 'Could not reach the server. Try again.' };
+  }
+}
+
+/** A pending Revision as the Organiser Verification queue renders it. */
 export interface PendingVerification {
   userId: string;
   username: string | null;
   displayUsername: string | null;
   displayName: string;
   slug: string;
-  slugClaimedAt: string | null;
+  /** The frozen Revision under review — drives the sandboxed preview iframe. */
+  revisionId: string;
+  /** ISO instant the member hit Publish. */
+  publishRequestedAt: string;
 }
 
 /** TanStack Query key for the Organiser's pending-Verification queue. */
 export const PENDING_VERIFICATIONS_QUERY_KEY = ['organiser', 'verifications'] as const;
 
-/** GET /api/slug/verifications/pending. Throws OrganiserForbiddenError on 401/403. */
+/** GET /api/site/verifications/pending. Throws OrganiserForbiddenError on 401/403. */
 export async function fetchPendingVerifications(): Promise<PendingVerification[]> {
-  const res = await fetch(`${API_URL}/api/slug/verifications/pending`, {
+  const res = await fetch(`${API_URL}/api/site/verifications/pending`, {
     credentials: 'include',
     headers: { 'content-type': 'application/json' },
   });
@@ -298,7 +333,7 @@ export async function fetchPendingVerifications(): Promise<PendingVerification[]
 
 async function verificationAction(userId: string, action: 'verify' | 'reject'): Promise<void> {
   const res = await fetch(
-    `${API_URL}/api/slug/verifications/${encodeURIComponent(userId)}/${action}`,
+    `${API_URL}/api/site/verifications/${encodeURIComponent(userId)}/${action}`,
     {
       method: 'POST',
       credentials: 'include',
@@ -314,12 +349,16 @@ async function verificationAction(userId: string, action: 'verify' | 'reject'): 
   }
 }
 
-/** POST /api/slug/verifications/:id/verify — stamp slug_verified_at. */
+/** POST /api/site/verifications/:id/verify — the pending Revision goes live. */
 export function verifyPersonalSite(userId: string): Promise<void> {
   return verificationAction(userId, 'verify');
 }
 
-/** POST /api/slug/verifications/:id/reject — clear slug + slug_claimed_at. */
+/**
+ * POST /api/site/verifications/:id/reject — refuse the content, keep the
+ * name: clears the pending Revision only, returning the member to building
+ * with their Draft intact.
+ */
 export function rejectPersonalSite(userId: string): Promise<void> {
   return verificationAction(userId, 'reject');
 }

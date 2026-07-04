@@ -1,19 +1,27 @@
-import { validateSiteWrite, type SiteFileKind, type SiteWriteErrorCode } from '@codeclub/shared';
+import {
+  validatePublish,
+  validateSiteWrite,
+  type SiteFileKind,
+  type SitePublishErrorCode,
+  type SiteWriteErrorCode,
+} from '@codeclub/shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Database } from './db/client';
-import { crewMember, siteDraftFile, siteRevisionFile } from './db/schema';
+import { crewMember, siteDraftFile, siteRevision, siteRevisionFile } from './db/schema';
 
 /**
  * site-store — ALL Personal-site data access: Draft files, Revision snapshots,
- * and the live-Revision pointer on crew_member. Route modules and the serving
- * middleware go through this store; they never query the site tables directly,
- * so the policy gates and the serving invariant live in exactly one place.
+ * and the pending/live Revision pointers on crew_member. Route modules and the
+ * serving middleware go through this store; they never query the site tables
+ * directly, so the policy gates and the serving invariant live in exactly one
+ * place.
  *
- * Ships the SERVING reads and the Draft read/write surface. Every Draft write
- * runs the shared site-file-policy INSIDE the store (putDraftFile), so no
- * caller — route handler today, the AI chat's edit-apply tomorrow — can forget
- * the gate. The publish-time snapshot (Draft → immutable Revision) lands with
- * the lifecycle slice.
+ * Ships the SERVING reads, the Draft read/write surface, and the publish-time
+ * snapshot. Every Draft write runs the shared site-file-policy INSIDE the
+ * store (putDraftFile), so no caller — route handler or the AI chat's
+ * edit-apply — can forget the gate; snapshotDraft runs the shared publish
+ * policy the same way and freezes the Draft + points the lifecycle pointer in
+ * ONE transaction.
  */
 
 /** One Draft file as the store hands it to callers (paths are canonical). */
@@ -38,6 +46,20 @@ export async function listDraftFiles(db: Database, crewMemberId: string): Promis
     .from(siteDraftFile)
     .where(eq(siteDraftFile.crew_member_id, crewMemberId))
     .orderBy(asc(siteDraftFile.path));
+}
+
+/**
+ * Just the member's Draft file paths, ordered — the light read for callers
+ * that only need publish-readiness (validatePublish) or a name list, never
+ * the file bytes.
+ */
+export async function listDraftPaths(db: Database, crewMemberId: string): Promise<string[]> {
+  const rows = await db
+    .select({ path: siteDraftFile.path })
+    .from(siteDraftFile)
+    .where(eq(siteDraftFile.crew_member_id, crewMemberId))
+    .orderBy(asc(siteDraftFile.path));
+  return rows.map((row) => row.path);
 }
 
 /**
@@ -95,6 +117,66 @@ export async function putDraftFile(
     });
 
   return { ok: true, path: validated.value, kind: validated.kind };
+}
+
+/** Where a Publish points the freshly frozen Revision (the machine's next state). */
+export type SnapshotTarget = 'pending' | 'live';
+
+/** The outcome of a policy-gated publish snapshot. */
+export type SnapshotDraftResult =
+  { ok: true; revisionId: string } | { ok: false; errors: SitePublishErrorCode[] };
+
+/**
+ * Freeze the member's CURRENT Draft into an immutable Revision and point the
+ * lifecycle pointer at it, all in ONE transaction — a Publish can never leave
+ * a Revision half-written or a pointer at a snapshot that does not exist.
+ *
+ * The store runs the shared publish policy itself (at least one file, an
+ * index.html) and returns the refusal codes. `target` is the state machine's
+ * next state: 'pending' freezes for Verification (a first Publish, or the
+ * first after a trust reset — re-publishing simply re-points the pending
+ * pointer at the new snapshot, replacing the one under review); 'live'
+ * re-points the live pointer instantly (a verified member's later Publishes).
+ * Earlier Revisions are never touched — they remain as rollback history.
+ */
+export async function snapshotDraft(
+  db: Database,
+  crewMemberId: string,
+  target: SnapshotTarget,
+): Promise<SnapshotDraftResult> {
+  return db.transaction(async (tx) => {
+    const files = await tx
+      .select({ path: siteDraftFile.path, content: siteDraftFile.content })
+      .from(siteDraftFile)
+      .where(eq(siteDraftFile.crew_member_id, crewMemberId));
+
+    const publishable = validatePublish(files.map((f) => f.path));
+    if (!publishable.ok) {
+      return { ok: false, errors: publishable.errors };
+    }
+
+    const inserted = await tx
+      .insert(siteRevision)
+      .values({ crew_member_id: crewMemberId })
+      .returning({ id: siteRevision.id });
+    const revisionId = inserted[0]?.id;
+    if (revisionId == null) {
+      throw new Error('snapshotDraft: revision insert returned no row');
+    }
+
+    await tx
+      .insert(siteRevisionFile)
+      .values(files.map((f) => ({ revision_id: revisionId, path: f.path, content: f.content })));
+
+    const now = new Date();
+    const pointer =
+      target === 'pending'
+        ? { pending_revision_id: revisionId, updated_at: now }
+        : { live_revision_id: revisionId, updated_at: now };
+    await tx.update(crewMember).set(pointer).where(eq(crewMember.id, crewMemberId));
+
+    return { ok: true, revisionId };
+  });
 }
 
 /**

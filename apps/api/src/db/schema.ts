@@ -119,6 +119,14 @@ export const crewMember = pgTable('crew_member', {
   live_revision_id: uuid('live_revision_id').references((): AnyPgColumn => siteRevision.id, {
     onDelete: 'set null',
   }),
+  // The Revision a first Publish (or the first after a trust reset) froze for
+  // the Organiser's Verification. Non-null iff the member is awaiting
+  // verification; verify moves it into live_revision_id, reject just clears it
+  // (the member keeps name and Draft). The Verification queue is fed by THIS
+  // pointer — claiming a slug enqueues nothing.
+  pending_revision_id: uuid('pending_revision_id').references((): AnyPgColumn => siteRevision.id, {
+    onDelete: 'set null',
+  }),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
