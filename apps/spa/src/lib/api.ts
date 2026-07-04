@@ -360,3 +360,99 @@ export async function fetchDraftFiles(): Promise<DraftFile[]> {
   const body = (await res.json()) as { ok: true; files: DraftFile[] };
   return body.files;
 }
+
+// ---------------------------------------------------------------------------
+// Personal-site chat — the AI coach that edits the Draft, plus the prompt
+// coach. Session-gated; the transcript is server-side (one per member, capped)
+// so it survives device switches. Turns are budgeted server-side; a 429 is the
+// friendly out-of-turns state, not an error.
+// ---------------------------------------------------------------------------
+
+/** The prompt-coach block: feedback about the PROMPT, never a grade. */
+export interface SiteChatCoach {
+  worked: string;
+  evenBetterIf: string;
+}
+
+/** One transcript message as the chat pane renders it (mirrors the API). */
+export interface SiteChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  /** Present on assistant turns that carried prompt-coach feedback. */
+  coach?: SiteChatCoach | null;
+}
+
+/** The persisted conversation + the live turn budget. */
+export interface SiteChatState {
+  messages: SiteChatMessage[];
+  turnsRemainingToday: number;
+}
+
+/** TanStack Query key for the member's own chat transcript. */
+export const SITE_CHAT_QUERY_KEY = ['site', 'chat'] as const;
+
+/** GET /api/site/chat — the persisted transcript + turns left. Throws on error. */
+export async function fetchSiteChat(): Promise<SiteChatState> {
+  const res = await fetch(`${API_URL}/api/site/chat`, {
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+  });
+  if (!res.ok) {
+    throw new Error('Could not load your chat.');
+  }
+  const body = (await res.json()) as { ok: true } & SiteChatState;
+  return { messages: body.messages, turnsRemainingToday: body.turnsRemainingToday };
+}
+
+export type SendSiteChatResponse =
+  | {
+      ok: true;
+      reply: string;
+      coach: SiteChatCoach | null;
+      editedPaths: string[];
+      refusedEdits: Array<{ path: string; reasons: string[] }>;
+      turnsRemainingToday: number;
+    }
+  | {
+      ok: false;
+      error: string;
+      /** 'burst' | 'daily' on the out-of-turns 429. */
+      reason?: string;
+      message?: string;
+      turnsRemainingToday?: number;
+    };
+
+/**
+ * POST /api/site/chat — one turn. Resolves to the parsed body (never throws on
+ * HTTP status), so the pane can render the friendly out-of-turns 429 inline.
+ */
+export async function sendSiteChatMessage(input: {
+  message: string;
+}): Promise<SendSiteChatResponse> {
+  try {
+    const res = await fetch(`${API_URL}/api/site/chat`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    return (await res.json()) as SendSiteChatResponse;
+  } catch {
+    return { ok: false, error: 'network', message: 'Could not reach the server. Try again.' };
+  }
+}
+
+/**
+ * POST /api/site/chat/fresh-start — clear the transcript and ONLY the
+ * transcript (the Draft is re-sent every turn, so nothing else is lost).
+ */
+export async function freshStartSiteChat(): Promise<void> {
+  const res = await fetch(`${API_URL}/api/site/chat/fresh-start`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+  });
+  if (!res.ok) {
+    throw new Error('Could not start fresh. Try again.');
+  }
+}

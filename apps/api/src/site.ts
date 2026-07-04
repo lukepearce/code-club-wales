@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Auth } from './auth';
 import type { Database } from './db/client';
 import { crewMember } from './db/schema';
+import { createSiteChatApp, type SiteChatConfig, type SiteChatFetch } from './site-chat';
 import { createDraftPreviewApp, createRevisionPreviewApp } from './site-preview';
 import { listDraftFiles, putDraftFile } from './site-store';
 
@@ -15,6 +16,7 @@ import { listDraftFiles, putDraftFile } from './site-store';
  *   PUT /api/site/draft/files/:path        create/replace one Draft file
  *   … /api/site/preview/*                  own-Draft sandboxed preview  (site-preview.ts)
  *   … /api/site/revisions/*                Organiser Revision preview   (site-preview.ts)
+ *   … /api/site/chat*                      the AI chat + prompt coach   (site-chat.ts)
  *
  * BUILD-FIRST (CONTEXT.md): a Draft exists independently of a slug — any
  * admitted member can build, and nothing here reads or requires
@@ -39,6 +41,8 @@ export interface SiteDeps {
   auth: Auth;
   /** The pooled db — all site reads/writes go through site-store. */
   db: Database;
+  /** The AI site-chat engine: provider/budget config + the injected fetch seam. */
+  chat: { config: SiteChatConfig; fetch: SiteChatFetch };
 }
 
 /** A Draft file as the My Site page renders it. */
@@ -160,8 +164,21 @@ export function createSiteApp(deps: SiteDeps): Hono {
   // The sandboxed preview surface — two gates over one mechanism, each gated
   // inside its own sub-app (session for the member's own Draft, Organiser for
   // Revisions), so neither gate leaks onto the routes above.
-  app.route('/preview', createDraftPreviewApp(deps));
-  app.route('/revisions', createRevisionPreviewApp(deps));
+  app.route('/preview', createDraftPreviewApp({ auth: deps.auth, db: deps.db }));
+  app.route('/revisions', createRevisionPreviewApp({ auth: deps.auth, db: deps.db }));
+
+  // The AI chat that edits the Draft + the prompt coach. Session-gated inside
+  // the sub-app; every model edit re-enters putDraftFile's policy gate, so
+  // chat can never write what a member couldn't.
+  app.route(
+    '/chat',
+    createSiteChatApp({
+      auth: deps.auth,
+      db: deps.db,
+      config: deps.chat.config,
+      fetch: deps.chat.fetch,
+    }),
+  );
 
   return app;
 }

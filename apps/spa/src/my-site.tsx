@@ -1,17 +1,29 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Prism from 'prismjs';
 import 'prismjs/themes/prism.css';
-import { useMemo, useState } from 'react';
-import { API_URL, DRAFT_FILES_QUERY_KEY, fetchDraftFiles, type DraftFile } from './lib/api';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  API_URL,
+  DRAFT_FILES_QUERY_KEY,
+  fetchDraftFiles,
+  fetchSiteChat,
+  freshStartSiteChat,
+  sendSiteChatMessage,
+  SITE_CHAT_QUERY_KEY,
+  type DraftFile,
+  type SiteChatCoach,
+  type SiteChatMessage,
+} from './lib/api';
 
 /**
  * /my-site — the member's window onto their Draft: the file list, a read-only
- * syntax-highlighted code view, and the sandboxed live preview.
+ * syntax-highlighted code view, the sandboxed live preview, and the AI chat
+ * that edits the Draft (with the prompt coach).
  *
- * READ-ONLY by design (CONTEXT.md): the kid can SEE their files — watch
- * style.css appear when the coach suggests extracting it — but v1 has one
- * editing path (the AI chat, a later slice), which keeps the policy gate
- * honest. Direct hand-editing is deliberately v2.
+ * The code view is READ-ONLY by design (CONTEXT.md): the kid can SEE their
+ * files — watch style.css appear when the coach suggests extracting it — but
+ * v1 has ONE editing path, the chat, which keeps the policy gate honest.
+ * Direct hand-editing is deliberately v2.
  *
  * The preview iframe loads the member's own Draft from the API at a real URL
  * (`/api/site/preview/`, trailing slash so relative links resolve), and its
@@ -19,6 +31,12 @@ import { API_URL, DRAFT_FILES_QUERY_KEY, fetchDraftFiles, type DraftFile } from 
  * API stamps on every preview response: the member's HTML/JS runs as an
  * opaque origin — games work, but the document can never act with the
  * member's cookie.
+ *
+ * The chat pane renders the coach block as a visually distinct callout
+ * (feedback ABOUT prompting, separate from the conversation, never a score),
+ * shows the turns-remaining budget, and offers a confirmed "Fresh start" that
+ * clears the conversation only — the Draft is re-sent every turn, so a fresh
+ * start can never lose the site.
  */
 
 /** Map a Draft file extension to the Prism grammar that highlights it. */
@@ -108,6 +126,171 @@ function SitePreview({ onRefresh, nonce }: { onRefresh: () => void; nonce: numbe
   );
 }
 
+/**
+ * The prompt-coach callout — visually distinct from the reply on purpose:
+ * this is feedback ABOUT the prompt, not part of the conversation. Grade-free
+ * by contract (the API's system prompt forbids scores; nothing here renders
+ * one).
+ */
+function CoachCallout({ coach }: { coach: SiteChatCoach }) {
+  return (
+    <aside className="coach-callout">
+      <span className="coach-callout-label">Prompt coach</span>
+      <p>
+        <strong>What worked:</strong> {coach.worked}
+      </p>
+      <p>
+        <strong>Even better if:</strong> {coach.evenBetterIf}
+      </p>
+    </aside>
+  );
+}
+
+function ChatMessageItem({ message }: { message: SiteChatMessage }) {
+  return (
+    <li className={message.role === 'user' ? 'site-chat-msg user' : 'site-chat-msg assistant'}>
+      <p>{message.content}</p>
+      {message.role === 'assistant' && message.coach ? (
+        <CoachCallout coach={message.coach} />
+      ) : null}
+    </li>
+  );
+}
+
+/**
+ * The chat pane: message list (with coach callouts), input, fresh-start, and
+ * the turns-remaining indicator. `onEditsApplied` refreshes the file list +
+ * preview whenever a turn actually changed the Draft.
+ */
+function SiteChat({ onEditsApplied }: { onEditsApplied: () => void }) {
+  const queryClient = useQueryClient();
+  const chatQuery = useQuery({
+    queryKey: SITE_CHAT_QUERY_KEY,
+    queryFn: fetchSiteChat,
+    retry: false,
+  });
+  const [input, setInput] = useState('');
+  // Transient, per-send feedback that is not part of the persisted transcript.
+  const [notice, setNotice] = useState<string | null>(null);
+  const [outOfTurns, setOutOfTurns] = useState<string | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+
+  const messages = chatQuery.data?.messages ?? [];
+  const turnsRemaining = chatQuery.data?.turnsRemainingToday;
+
+  // Keep the newest message in view as the conversation grows.
+  useEffect(() => {
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [messages.length, outOfTurns]);
+
+  const send = useMutation({
+    mutationFn: sendSiteChatMessage,
+    onSuccess: (result) => {
+      if (result.ok) {
+        setInput('');
+        setNotice(
+          result.refusedEdits.length > 0
+            ? `Some changes couldn't be saved: ${result.refusedEdits.map((e) => e.path).join(', ')}`
+            : null,
+        );
+        if (result.editedPaths.length > 0) onEditsApplied();
+      } else if (result.error === 'out_of_turns') {
+        setOutOfTurns(result.message ?? 'Out of turns for now — back soon!');
+      } else {
+        setNotice(result.message ?? 'The coach had a hiccup. Try again.');
+      }
+      // The transcript and budget are server-truth — re-read them either way.
+      void queryClient.invalidateQueries({ queryKey: SITE_CHAT_QUERY_KEY });
+    },
+  });
+
+  const freshStart = useMutation({
+    mutationFn: freshStartSiteChat,
+    onSuccess: () => {
+      setNotice(null);
+      setOutOfTurns(null);
+      void queryClient.invalidateQueries({ queryKey: SITE_CHAT_QUERY_KEY });
+    },
+  });
+
+  function handleSend(event: React.FormEvent) {
+    event.preventDefault();
+    const message = input.trim();
+    if (!message || send.isPending) return;
+    setNotice(null);
+    send.mutate({ message });
+  }
+
+  function handleFreshStart() {
+    const sure = window.confirm(
+      'Start a fresh conversation? Your site files are safe — only the chat is cleared.',
+    );
+    if (sure) freshStart.mutate();
+  }
+
+  return (
+    <div className="site-panel site-chat">
+      <div className="site-panel-head">
+        <span className="site-panel-label">Chat with the coach</span>
+        <span className="site-chat-controls">
+          {typeof turnsRemaining === 'number' && (
+            <span className="site-chat-turns">
+              {turnsRemaining} {turnsRemaining === 1 ? 'turn' : 'turns'} left today
+            </span>
+          )}
+          <button type="button" onClick={handleFreshStart} disabled={freshStart.isPending}>
+            Fresh start
+          </button>
+        </span>
+      </div>
+
+      <ul className="site-chat-messages" ref={listRef}>
+        {messages.length === 0 && !send.isPending && (
+          <li className="site-chat-empty">
+            Tell the coach what to build — try “make me a homepage about my favourite animal”.
+          </li>
+        )}
+        {messages.map((message, i) => (
+          <ChatMessageItem key={i} message={message} />
+        ))}
+        {send.isPending && (
+          <>
+            <li className="site-chat-msg user">
+              <p>{send.variables?.message}</p>
+            </li>
+            <li className="site-chat-msg assistant pending">
+              <p>Thinking…</p>
+            </li>
+          </>
+        )}
+      </ul>
+
+      {notice && <p className="site-chat-notice">{notice}</p>}
+
+      {outOfTurns ? (
+        <div className="site-chat-out-of-turns">
+          <p>{outOfTurns}</p>
+        </div>
+      ) : (
+        <form className="site-chat-form" onSubmit={handleSend}>
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="What shall we build next?"
+            aria-label="Message the site coach"
+            disabled={send.isPending}
+          />
+          <button type="submit" disabled={send.isPending || input.trim() === ''}>
+            Send
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 export function MySitePage() {
   const queryClient = useQueryClient();
   const draftQuery = useQuery({
@@ -160,13 +343,14 @@ export function MySitePage() {
         My <em>Site</em>
       </h1>
       <p>
-        This is your Draft — the private working copy of your Personal site. Browse the files, read
-        the code, and watch it run in the preview.
+        This is your Draft — the private working copy of your Personal site. Chat with the coach to
+        build it, browse the files, read the code, and watch it run in the preview.
       </p>
 
       {files.length === 0 ? (
         <p className="muted">
-          Your Draft is empty for now. Files will appear here as you build your site.
+          Your Draft is empty for now — ask the coach below to start building, and your files will
+          appear here.
         </p>
       ) : (
         <div className="site-studio">
@@ -205,6 +389,8 @@ export function MySitePage() {
           <SitePreview onRefresh={refresh} nonce={previewNonce} />
         </div>
       )}
+
+      <SiteChat onEditsApplied={refresh} />
     </section>
   );
 }

@@ -11,6 +11,7 @@ import { createLessonProgressApp } from './lesson-progress';
 import { createOrganiserApp } from './organiser';
 import type { ResetInput, ResetResult } from './reset';
 import { createSiteApp } from './site';
+import type { SiteChatConfig, SiteChatFetch } from './site-chat';
 import { createSiteServingMiddleware } from './site-serving';
 import { createSlugApp } from './slug';
 
@@ -30,6 +31,8 @@ export interface AppConfig {
   setEmail: (input: SetEmailInput) => Promise<SetEmailResult>;
   /** The AI-coach proxy: provider config + the injected upstream fetch seam. */
   grill: { config: GrillConfig; fetch: GrillFetch };
+  /** The AI site-chat engine: provider/budget config + its own fetch seam. */
+  siteChat: { config: SiteChatConfig; fetch: SiteChatFetch };
 }
 
 const JoinBody = z.object({
@@ -330,11 +333,14 @@ export function createApp(config: AppConfig) {
   app.route('/api/slug', createSlugApp({ auth: config.auth, db: config.db }));
 
   // Personal-site authoring surface: the signed-in member's own Draft
-  // (list/write + the sandboxed own-Draft preview) and the Organiser-gated
-  // Revision preview. Each audience is gated inside the sub-app — the member
-  // routes by a session, the Revision preview by the Organiser flag. Reuses
-  // auth + db from the config, so nothing new is threaded through AppConfig.
-  app.route('/api/site', createSiteApp({ auth: config.auth, db: config.db }));
+  // (list/write + the sandboxed own-Draft preview), the Organiser-gated
+  // Revision preview, and the AI chat + prompt coach. Each audience is gated
+  // inside the sub-app; the chat's upstream fetch is injected via
+  // config.siteChat.fetch — production passes the platform fetch, tests a stub.
+  app.route(
+    '/api/site',
+    createSiteApp({ auth: config.auth, db: config.db, chat: config.siteChat }),
+  );
 
   // Lesson-progress surface: the signed-in member's per-lesson save/load +
   // one-shot legacy-localStorage migration. Session-gated inside the sub-app (a

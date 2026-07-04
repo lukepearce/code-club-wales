@@ -1,7 +1,9 @@
+import type { ChatCoach } from '@codeclub/shared';
 import {
   type AnyPgColumn,
   boolean,
   customType,
+  index,
   jsonb,
   pgTable,
   primaryKey,
@@ -205,6 +207,57 @@ export const siteRevisionFile = pgTable(
   (table) => [primaryKey({ columns: [table.revision_id, table.path] })],
 );
 
+// ---------------------------------------------------------------------------
+// AI site chat — one capped transcript per member + one row per spent turn.
+//
+// site_chat_transcript  the member's ONE conversation with the site coach:
+//                       a capped jsonb message array (the lesson_progress
+//                       payload pattern), replace-on-write. Server-side so it
+//                       survives the shared-family-laptop / club-machine edge;
+//                       same data class as lesson_progress payloads (no new
+//                       UK-GDPR category). "Fresh start" deletes this row and
+//                       ONLY this row — the Draft is re-sent every turn, so
+//                       clearing loses the conversation, never the site.
+// site_chat_turn        the spend ledger: one row per spent turn, read by the
+//                       turn-budget's rolling burst/daily windows. Append-only
+//                       (fresh start does NOT touch it — clearing context must
+//                       never mint turns).
+// ---------------------------------------------------------------------------
+
+/**
+ * One persisted chat message. Server-authored on every write (never raw
+ * client JSON): user turns store the member's message; assistant turns store
+ * the parsed reply plus the coach block so the SPA can re-render the coach
+ * callout after a reload. Only role + content are ever sent to the model.
+ */
+export interface SiteChatTranscriptMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  /** The prompt-coach block on assistant turns; absent/null on user turns. */
+  coach?: ChatCoach | null;
+}
+
+export const siteChatTranscript = pgTable('site_chat_transcript', {
+  crew_member_id: uuid('crew_member_id')
+    .primaryKey()
+    .references(() => crewMember.id, { onDelete: 'cascade' }),
+  messages: jsonb('messages').$type<SiteChatTranscriptMessage[]>().notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const siteChatTurn = pgTable(
+  'site_chat_turn',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    crew_member_id: uuid('crew_member_id')
+      .notNull()
+      .references(() => crewMember.id, { onDelete: 'cascade' }),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  // The budget read is always "this member's turns in the last 24 hours".
+  (table) => [index('site_chat_turn_member_at_idx').on(table.crew_member_id, table.at)],
+);
+
 export type User = typeof user.$inferSelect;
 export type Session = typeof session.$inferSelect;
 export type Account = typeof account.$inferSelect;
@@ -214,3 +267,5 @@ export type LessonProgress = typeof lessonProgress.$inferSelect;
 export type SiteDraftFile = typeof siteDraftFile.$inferSelect;
 export type SiteRevision = typeof siteRevision.$inferSelect;
 export type SiteRevisionFile = typeof siteRevisionFile.$inferSelect;
+export type SiteChatTranscript = typeof siteChatTranscript.$inferSelect;
+export type SiteChatTurn = typeof siteChatTurn.$inferSelect;
