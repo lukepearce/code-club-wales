@@ -15,9 +15,11 @@ import {
   DRAFT_FILES_QUERY_KEY,
   fetchDraftFiles,
   fetchMySite,
+  fetchPreviewToken,
   fetchSiteChat,
   freshStartSiteChat,
   MY_SITE_QUERY_KEY,
+  PREVIEW_TOKEN_QUERY_KEY,
   publishSite,
   sendSiteChatMessage,
   SITE_CHAT_QUERY_KEY,
@@ -42,11 +44,14 @@ import { personalSiteHost, slugReason } from './lib/personal-site';
  * Direct hand-editing is deliberately v2.
  *
  * The preview iframe loads the member's own Draft from the API at a real URL
- * (`/api/site/preview/`, trailing slash so relative links resolve), and its
- * `sandbox="allow-scripts"` attribute matches the Content-Security-Policy the
- * API stamps on every preview response: the member's HTML/JS runs as an
- * opaque origin — games work, but the document can never act with the
- * member's cookie.
+ * (`/api/site/preview/<token>/`, trailing slash so relative links resolve),
+ * and its `sandbox="allow-scripts"` attribute matches the
+ * Content-Security-Policy the API stamps on every preview response: the
+ * member's HTML/JS runs as an opaque origin — games work, but the document
+ * can never act with the member's cookie. Because that opaque origin sends NO
+ * cookies at all, the page first mints a short-lived preview token
+ * (session-gated) and the token rides the URL path, where every relative link
+ * and subresource inside the Draft inherits it.
  *
  * The chat pane renders the coach block as a visually distinct callout
  * (feedback ABOUT prompting, separate from the conversation, never a score),
@@ -308,11 +313,12 @@ function MySiteStatus() {
 
 /**
  * The preview URL for one Draft file — images in the file list and code panel
- * are shown straight from the sandboxed preview surface. The nonce only busts
- * the browser cache after an upload/edit; the API ignores the query string.
+ * are shown straight from the sandboxed preview surface, under the same
+ * minted token as the preview iframe. The nonce only busts the browser cache
+ * after an upload/edit; the API ignores the query string.
  */
-function previewSrc(path: string, nonce: number): string {
-  return `${API_URL}/api/site/preview/${encodeURIComponent(path)}?v=${nonce}`;
+function previewSrc(token: string, path: string, nonce: number): string {
+  return `${API_URL}/api/site/preview/${token}/${encodeURIComponent(path)}?v=${nonce}`;
 }
 
 /** The picker filter, straight from the shared policy's raster allowlist. */
@@ -416,7 +422,15 @@ function ImageUpload({ onUploaded }: { onUploaded: () => void }) {
  * fetched contents; the output is Prism's own markup, so the only HTML
  * injected is what the highlighter generates from escaped source text.
  */
-function CodeView({ file, previewNonce }: { file: DraftFile; previewNonce: number }) {
+function CodeView({
+  file,
+  previewToken,
+  previewNonce,
+}: {
+  file: DraftFile;
+  previewToken: string | null;
+  previewNonce: number;
+}) {
   const language = prismLanguageFor(file.path);
   const highlighted = useMemo(() => {
     if (file.content == null || language == null) return null;
@@ -428,7 +442,9 @@ function CodeView({ file, previewNonce }: { file: DraftFile; previewNonce: numbe
   if (file.kind === 'image') {
     return (
       <figure className="site-code-image">
-        <img src={previewSrc(file.path, previewNonce)} alt={file.path} />
+        {previewToken && (
+          <img src={previewSrc(previewToken, file.path, previewNonce)} alt={file.path} />
+        )}
         <figcaption>
           <strong>{file.path}</strong> ({formatBytes(file.bytes)}) — put it on a page with{' '}
           <code>{`<img src="${file.path}">`}</code>
@@ -457,7 +473,16 @@ function CodeView({ file, previewNonce }: { file: DraftFile; previewNonce: numbe
 }
 
 /** The sandboxed live preview panel, with a refresh control. */
-function SitePreview({ onRefresh, nonce }: { onRefresh: () => void; nonce: number }) {
+function SitePreview({
+  token,
+  onRefresh,
+  nonce,
+}: {
+  /** The minted preview token, or null while it is still being fetched. */
+  token: string | null;
+  onRefresh: () => void;
+  nonce: number;
+}) {
   return (
     <div className="site-panel site-preview">
       <div className="site-panel-head">
@@ -466,16 +491,23 @@ function SitePreview({ onRefresh, nonce }: { onRefresh: () => void; nonce: numbe
           Refresh
         </button>
       </div>
-      <iframe
-        // Remount on refresh so the iframe re-fetches the Draft.
-        key={nonce}
-        className="site-preview-frame"
-        src={`${API_URL}/api/site/preview/`}
-        // Matches the API's Content-Security-Policy: sandbox allow-scripts.
-        // NO allow-same-origin: the Draft runs as an opaque origin.
-        sandbox="allow-scripts"
-        title="Your site preview"
-      />
+      {token ? (
+        <iframe
+          // Remount on refresh so the iframe re-fetches the Draft.
+          key={nonce}
+          className="site-preview-frame"
+          // The token rides the path (the trailing slash serves index.html) so
+          // every relative link and subresource inside the Draft inherits it —
+          // the sandboxed document's opaque origin sends no cookies.
+          src={`${API_URL}/api/site/preview/${token}/`}
+          // Matches the API's Content-Security-Policy: sandbox allow-scripts.
+          // NO allow-same-origin: the Draft runs as an opaque origin.
+          sandbox="allow-scripts"
+          title="Your site preview"
+        />
+      ) : (
+        <p className="muted">Opening your preview…</p>
+      )}
     </div>
   );
 }
@@ -490,11 +522,13 @@ function CoachCallout({ coach }: { coach: SiteChatCoach }) {
   return (
     <aside className="coach-callout">
       <span className="coach-callout-label">Prompt coach</span>
-      <p>
-        <strong>What worked:</strong> {coach.worked}
+      <p className="coach-callout-row worked">
+        <strong>What worked</strong>
+        {coach.worked}
       </p>
-      <p>
-        <strong>Even better if:</strong> {coach.evenBetterIf}
+      <p className="coach-callout-row better">
+        <strong>Even better if…</strong>
+        {coach.evenBetterIf}
       </p>
     </aside>
   );
@@ -528,6 +562,16 @@ function SiteChat({ onEditsApplied }: { onEditsApplied: () => void }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [outOfTurns, setOutOfTurns] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Grow the textarea with its content (capped by max-height in CSS) and
+  // shrink back when it's cleared after a send.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [input]);
 
   const messages = chatQuery.data?.messages ?? [];
   const turnsRemaining = chatQuery.data?.turnsRemainingToday;
@@ -574,6 +618,13 @@ function SiteChat({ onEditsApplied }: { onEditsApplied: () => void }) {
     if (!message || send.isPending) return;
     setNotice(null);
     send.mutate({ message });
+  }
+
+  // Enter sends; Shift+Enter inserts a new line.
+  function handleInputKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      handleSend(event);
+    }
   }
 
   function handleFreshStart() {
@@ -628,10 +679,12 @@ function SiteChat({ onEditsApplied }: { onEditsApplied: () => void }) {
         </div>
       ) : (
         <form className="site-chat-form" onSubmit={handleSend}>
-          <input
-            type="text"
+          <textarea
+            ref={inputRef}
+            rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleInputKeyDown}
             placeholder="What shall we build next?"
             aria-label="Message the site coach"
             disabled={send.isPending}
@@ -654,6 +707,16 @@ export function MySitePage() {
   });
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [previewNonce, setPreviewNonce] = useState(0);
+
+  // A fresh token per preview (re)mount — keyed on the nonce, so Refresh
+  // remints and an expired token never outlives one click of the button.
+  const tokenQuery = useQuery({
+    queryKey: [...PREVIEW_TOKEN_QUERY_KEY, previewNonce],
+    queryFn: fetchPreviewToken,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const previewToken = tokenQuery.data ?? null;
 
   function refresh() {
     void queryClient.invalidateQueries({ queryKey: DRAFT_FILES_QUERY_KEY });
@@ -728,10 +791,10 @@ export function MySitePage() {
                     onClick={() => setSelectedPath(file.path)}
                   >
                     <span className="site-file-name">
-                      {file.kind === 'image' && (
+                      {file.kind === 'image' && previewToken && (
                         <img
                           className="site-file-thumb"
-                          src={previewSrc(file.path, previewNonce)}
+                          src={previewSrc(previewToken, file.path, previewNonce)}
                           alt=""
                         />
                       )}
@@ -749,10 +812,12 @@ export function MySitePage() {
               <span className="site-panel-label">{selected ? selected.path : 'Code'}</span>
               <span className="site-panel-note">read-only</span>
             </div>
-            {selected && <CodeView file={selected} previewNonce={previewNonce} />}
+            {selected && (
+              <CodeView file={selected} previewToken={previewToken} previewNonce={previewNonce} />
+            )}
           </div>
 
-          <SitePreview onRefresh={refresh} nonce={previewNonce} />
+          <SitePreview token={previewToken} onRefresh={refresh} nonce={previewNonce} />
         </div>
       )}
 

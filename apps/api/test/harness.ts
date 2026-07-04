@@ -23,6 +23,13 @@ const POSTGRES_IMAGE = 'postgres:16';
 const TEST_TRUSTED_ORIGINS = ['http://localhost:5173'];
 
 /**
+ * The preview-token signing secret the harness wires into the app. Exposed
+ * (also as TestHarness.previewTokenSecret) so a test can mint an EXPIRED or
+ * foreign-scoped token directly and prove the serving routes refuse it.
+ */
+export const TEST_PREVIEW_TOKEN_SECRET = 'test-preview-token-secret';
+
+/**
  * The one token the default stubbed Turnstile fetch treats as valid. Tests that
  * exercise the happy path send this; any other (or absent) token is rejected,
  * so an integration test gets deterministic accept/reject without touching the
@@ -136,6 +143,8 @@ export interface TestHarness {
    * Drafts/Revisions, lesson progress) without walking the join by hand.
    */
   crewMemberIdByUsername: (username: string) => Promise<string>;
+  /** The preview-token signing secret (mint expired/foreign tokens by hand). */
+  previewTokenSecret: string;
   /** Raw connection string, e.g. for opening a second client in a test. */
   connectionString: string;
   /** The started Testcontainers Postgres container. */
@@ -233,6 +242,7 @@ export async function setupTestApp(options: TestHarnessOptions = {}): Promise<Te
     auth,
     db,
     trustedOrigins: TEST_TRUSTED_ORIGINS,
+    previewTokenSecret: TEST_PREVIEW_TOKEN_SECRET,
     joinCrew: join,
     resetPassword: reset,
     completeGoogleJoin: completeGoogle,
@@ -330,6 +340,7 @@ export async function setupTestApp(options: TestHarnessOptions = {}): Promise<Te
     resetWindowByUsername,
     userIdByUsername,
     crewMemberIdByUsername,
+    previewTokenSecret: TEST_PREVIEW_TOKEN_SECRET,
     connectionString,
     container,
     teardown,

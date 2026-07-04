@@ -100,8 +100,13 @@ function putImage(path: string, bytes: Buffer, cookie: string): Promise<Response
   });
 }
 
-function getPreview(path: string, cookie: string): Promise<Response> {
-  return h.request(`/api/site/preview${path}`, { headers: { cookie } });
+/** Mint a Draft preview token for the session, then fetch the file the way the
+ * sandboxed iframe does: token in the path, no cookie on the file request. */
+async function getPreview(path: string, cookie: string): Promise<Response> {
+  const minted = await h.request('/api/site/preview/token', { headers: { cookie } });
+  expect(minted.status, 'expected 200 minting a Draft preview token').toBe(200);
+  const { token } = (await minted.json()) as { token: string };
+  return h.request(`/api/site/preview/${token}${path}`);
 }
 
 function getServed(path: string, host: string, init?: RequestInit): Promise<Response> {

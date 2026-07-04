@@ -43,6 +43,9 @@ async function main(): Promise<void> {
     auth,
     db,
     trustedOrigins: env.trustedOrigins,
+    // The preview tokens ride the Better Auth secret — domain-separated inside
+    // preview-token.ts, so neither secret's signatures verify as the other's.
+    previewTokenSecret: env.betterAuthSecret,
     joinCrew: (input: JoinInput) =>
       joinCrew({ db, makeAuth, organiserUsernames: env.organiserUsernames, turnstile }, input),
     resetPassword: (input: ResetInput) => resetPassword({ db, makeAuth }, input),

@@ -483,9 +483,45 @@ export function releaseMemberSlug(userId: string): Promise<void> {
 // Personal-site Draft — the signed-in member's private working copy
 // (session-gated; the API only ever resolves the CALLER's own Draft, so no
 // member id travels in these calls). The sandboxed preview is not fetched
-// here: the My Site page loads it as an iframe straight from
-// `${API_URL}/api/site/preview/`.
+// here: the My Site page loads it as an iframe from
+// `${API_URL}/api/site/preview/<token>/` — preview URLs carry a minted token
+// because the sandbox's opaque origin sends no cookies.
 // ---------------------------------------------------------------------------
+
+/** TanStack Query key stem for the member's own Draft preview token. */
+export const PREVIEW_TOKEN_QUERY_KEY = ['site', 'preview-token'] as const;
+
+/**
+ * GET /api/site/preview/token — mint the short-lived token every sandboxed
+ * preview URL carries. The session gates the MINT only; the file requests the
+ * iframe then makes (subresources, in-preview navigation) are cookie-free by
+ * design, authorised by the token riding the URL path. Throws on error.
+ */
+export async function fetchPreviewToken(): Promise<string> {
+  const res = await fetch(`${API_URL}/api/site/preview/token`, { credentials: 'include' });
+  if (!res.ok) {
+    throw new Error('Could not open your preview.');
+  }
+  const body = (await res.json()) as { ok: true; token: string };
+  return body.token;
+}
+
+/**
+ * GET /api/site/revisions/:revisionId/preview-token — the Organiser-gated
+ * mint for one frozen Revision's preview (the Verification queue's iframe).
+ * Throws on error.
+ */
+export async function fetchRevisionPreviewToken(revisionId: string): Promise<string> {
+  const res = await fetch(
+    `${API_URL}/api/site/revisions/${encodeURIComponent(revisionId)}/preview-token`,
+    { credentials: 'include' },
+  );
+  if (!res.ok) {
+    throw new Error('Could not open the Revision preview.');
+  }
+  const body = (await res.json()) as { ok: true; token: string };
+  return body.token;
+}
 
 /** The two kinds of site file the shared policy admits (mirrors the API). */
 export type DraftFileKind = 'text' | 'image';

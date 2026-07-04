@@ -86,6 +86,8 @@ export interface SiteDeps {
   auth: Auth;
   /** The pooled db — all site reads/writes go through site-store. */
   db: Database;
+  /** HMAC secret for the sandboxed preview's URL tokens (site-preview.ts). */
+  previewTokenSecret: string;
   /** The AI site-chat engine: provider/budget config + the injected fetch seam. */
   chat: { config: SiteChatConfig; fetch: SiteChatFetch };
 }
@@ -447,11 +449,18 @@ export function createSiteApp(deps: SiteDeps): Hono {
     );
   });
 
-  // The sandboxed preview surface — two gates over one mechanism, each gated
-  // inside its own sub-app (session for the member's own Draft, Organiser for
-  // Revisions), so neither gate leaks onto the routes above.
-  app.route('/preview', createDraftPreviewApp({ auth: deps.auth, db: deps.db }));
-  app.route('/revisions', createRevisionPreviewApp({ auth: deps.auth, db: deps.db }));
+  // The sandboxed preview surface — two token MINT gates (session for the
+  // member's own Draft, Organiser for Revisions) over one token-gated serving
+  // mechanism, each inside its own sub-app so no gate leaks onto the routes
+  // above. The file routes themselves are cookie-free by design: the sandbox's
+  // opaque origin sends no SameSite cookies (see site-preview.ts).
+  const previewDeps = {
+    auth: deps.auth,
+    db: deps.db,
+    previewTokenSecret: deps.previewTokenSecret,
+  };
+  app.route('/preview', createDraftPreviewApp(previewDeps));
+  app.route('/revisions', createRevisionPreviewApp(previewDeps));
 
   // The Organiser-only Verification queue, fed by pending Revisions. Mounted
   // under /verifications so its '*' Organiser gate never touches the member

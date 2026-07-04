@@ -22,6 +22,8 @@ export interface AppConfig {
   db: Database;
   /** Allowed browser origins (the SPA). Echoed back for credentialed CORS. */
   trustedOrigins: string[];
+  /** HMAC secret for the sandboxed preview's URL tokens (site-preview.ts). */
+  previewTokenSecret: string;
   /** The join coordinator, bound to the db + auth factory by the caller. */
   joinCrew: (input: JoinInput) => Promise<JoinResult>;
   /** The password-reset coordinator, bound to the db + auth factory by the caller. */
@@ -351,7 +353,12 @@ export function createApp(config: AppConfig) {
   // production passes the platform fetch, tests a stub.
   app.route(
     '/api/site',
-    createSiteApp({ auth: config.auth, db: config.db, chat: config.siteChat }),
+    createSiteApp({
+      auth: config.auth,
+      db: config.db,
+      previewTokenSecret: config.previewTokenSecret,
+      chat: config.siteChat,
+    }),
   );
 
   // Lesson-progress surface: the signed-in member's per-lesson save/load +

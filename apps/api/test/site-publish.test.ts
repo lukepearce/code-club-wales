@@ -122,8 +122,15 @@ function reject(userId: string, cookie?: string): Promise<Response> {
   });
 }
 
-function revisionPreview(revisionId: string, cookie: string): Promise<Response> {
-  return h.request(`/api/site/revisions/${revisionId}/preview/`, { headers: { cookie } });
+/** Mint a Revision preview token as the Organiser, then fetch the index the
+ * way the sandboxed iframe does: token in the path, no cookie. */
+async function revisionPreview(revisionId: string, cookie: string): Promise<Response> {
+  const minted = await h.request(`/api/site/revisions/${revisionId}/preview-token`, {
+    headers: { cookie },
+  });
+  expect(minted.status, 'expected 200 minting a Revision preview token').toBe(200);
+  const { token } = (await minted.json()) as { token: string };
+  return h.request(`/api/site/revisions/${revisionId}/preview/${token}/`);
 }
 
 /** A wildcard-serving request, Host set by hand like a real subdomain visit. */

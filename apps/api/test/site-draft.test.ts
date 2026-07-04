@@ -1,6 +1,7 @@
 import { MAX_SITE_FILE_COUNT, MAX_TEXT_FILE_BYTES } from '@codeclub/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { siteRevision, siteRevisionFile } from '../src/db/schema';
+import { mintPreviewToken } from '../src/preview-token';
 import { setupTestApp, type TestHarness, TURNSTILE_VALID_TOKEN } from './harness';
 
 /**
@@ -9,10 +10,16 @@ import { setupTestApp, type TestHarness, TURNSTILE_VALID_TOKEN } from './harness
  * The Draft surface (GET /api/site/draft, PUT /api/site/draft/files/:path) is
  * session-gated and only ever acts on the CALLER's own crew_member; every
  * write runs the shared site-file-policy inside the store, so a policy
- * refusal is a 422 with machine-readable reasons. The preview surface serves
- * files at real URLs behind two gates — the member's own Draft by session,
- * any Revision by id for the Organiser — and EVERY preview response (text,
- * images, 404s) carries `Content-Security-Policy: sandbox allow-scripts` and
+ * refusal is a 422 with machine-readable reasons.
+ *
+ * The preview surface serves files at real TOKEN-CARRYING URLs: the sandbox
+ * CSP makes every preview document an opaque origin, and browsers withhold
+ * SameSite cookies from everything an opaque-origin document requests, so
+ * the SERVING routes are gated by a short-lived signed token in the URL path
+ * — never by the session cookie. Only the MINT endpoints are cookie-gated
+ * (session for the member's own Draft, Organiser for any Revision), and every
+ * preview response (text, images, 404s) carries
+ * `Content-Security-Policy: sandbox allow-scripts` and
  * `Cache-Control: no-cache`. These integration tests drive the real Hono app
  * + Better Auth against an ephemeral Postgres; Revisions are seeded by direct
  * db inserts (Publish creates them for real in a later slice).
@@ -103,8 +110,20 @@ function putImage(path: string, bytes: Buffer, cookie: string): Promise<Response
   });
 }
 
-function getPreview(path: string, cookie?: string): Promise<Response> {
-  return h.request(`/api/site/preview${path}`, { headers: cookie ? { cookie } : {} });
+/** Mint a Draft preview token for the session — the cookie's ONLY preview role. */
+async function draftPreviewToken(cookie: string): Promise<string> {
+  const res = await h.request('/api/site/preview/token', { headers: { cookie } });
+  expect(res.status, 'expected 200 minting a Draft preview token').toBe(200);
+  const body = (await res.json()) as { ok: true; token: string };
+  return body.token;
+}
+
+/**
+ * Fetch a preview file the way the sandboxed iframe does: token in the path,
+ * NO cookie — an opaque-origin document has none to send.
+ */
+function getPreview(token: string, path: string): Promise<Response> {
+  return h.request(`/api/site/preview/${token}${path}`);
 }
 
 interface DraftListBody {
@@ -144,11 +163,15 @@ async function seedRevision(
 // --- tests ----------------------------------------------------------------------
 
 describe('site draft: signed out', () => {
-  it('refuses the Draft list, writes, and the preview with 401', async () => {
+  it('refuses the Draft list, writes, and the token mint with 401', async () => {
     expect((await getDraft()).status).toBe(401);
     expect((await putText('index.html', '<h1>hi</h1>')).status).toBe(401);
-    expect((await getPreview('/')).status).toBe(401);
-    expect((await getPreview('/index.html')).status).toBe(401);
+    expect((await h.request('/api/site/preview/token')).status).toBe(401);
+  });
+
+  it('refuses serving under a garbage token with 401', async () => {
+    expect((await getPreview('not-a-real-token', '/')).status).toBe(401);
+    expect((await getPreview('not-a-real-token', '/index.html')).status).toBe(401);
   });
 });
 
@@ -279,10 +302,26 @@ describe('site draft: policy refusals are 422 with reasons', () => {
 });
 
 describe("site preview: the caller's own Draft", () => {
+  let adaToken: string;
+
+  beforeAll(async () => {
+    adaToken = await draftPreviewToken(adaCookie);
+  });
+
+  it('mints a URL-path-safe token with an expiry', async () => {
+    const res = await h.request('/api/site/preview/token', { headers: { cookie: adaCookie } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; token: string; expiresAt: string };
+    expect(body.ok).toBe(true);
+    expect(body.token).not.toContain('/');
+    expect(encodeURIComponent(body.token)).toBe(body.token);
+    expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now());
+  });
+
   it('serves the index at the directory URL with the sandbox CSP and no-cache', async () => {
     for (const path of ['/', '']) {
-      const res = await getPreview(path, adaCookie);
-      expect(res.status, `expected 200 for "/api/site/preview${path}"`).toBe(200);
+      const res = await getPreview(adaToken, path);
+      expect(res.status, `expected 200 for ".../preview/<token>${path}"`).toBe(200);
       expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
       expect(res.headers.get('cache-control')).toBe('no-cache');
       expect(res.headers.get('content-security-policy')).toBe(CSP);
@@ -292,22 +331,23 @@ describe("site preview: the caller's own Draft", () => {
 
   it('serves sibling pages, css, and js modules at real relative URLs', async () => {
     // Multi-page navigation: index links about.html, which loads game.js as an
-    // ES module — each resolves as a plain sibling URL with the right type.
-    const about = await getPreview('/about.html', adaCookie);
+    // ES module — each resolves as a plain sibling URL under the SAME token
+    // segment, so the opaque-origin document needs no cookie for any of them.
+    const about = await getPreview(adaToken, '/about.html');
     expect(about.status).toBe(200);
     expect(await about.text()).toBe(ADA_ABOUT);
 
-    const css = await getPreview('/style.css', adaCookie);
+    const css = await getPreview(adaToken, '/style.css');
     expect(css.headers.get('content-type')).toBe('text/css; charset=utf-8');
 
-    const js = await getPreview('/game.js', adaCookie);
+    const js = await getPreview(adaToken, '/game.js');
     expect(js.status).toBe(200);
     expect(js.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
     expect(js.headers.get('content-security-policy')).toBe(CSP);
   });
 
   it('serves images with the CSP and no-cache (a Draft edit must show immediately)', async () => {
-    const res = await getPreview('/cat.png', adaCookie);
+    const res = await getPreview(adaToken, '/cat.png');
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('image/png');
     expect(res.headers.get('cache-control')).toBe('no-cache');
@@ -317,28 +357,49 @@ describe("site preview: the caller's own Draft", () => {
 
   it('answers a missing or policy-invalid path with 404 — CSP included', async () => {
     for (const path of ['/missing.html', '/logo.svg', '/..%2findex.html']) {
-      const res = await getPreview(path, adaCookie);
+      const res = await getPreview(adaToken, path);
       expect(res.status, `expected 404 for ${path}`).toBe(404);
       expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
       expect(res.headers.get('cache-control')).toBe('no-cache');
       expect(res.headers.get('content-security-policy')).toBe(CSP);
     }
   });
+
+  it('refuses an EXPIRED token with 401 — the session cookie is no fallback', async () => {
+    const adaId = await h.crewMemberIdByUsername('ada');
+    const expired = mintPreviewToken(
+      h.previewTokenSecret,
+      { kind: 'draft', crewMemberId: adaId },
+      new Date(Date.now() - 1000),
+    );
+    const res = await h.request(`/api/site/preview/${expired}/index.html`, {
+      headers: { cookie: adaCookie },
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it('no longer serves files by cookie alone (the pre-token contract is gone)', async () => {
+    const res = await h.request('/api/site/preview/index.html', {
+      headers: { cookie: adaCookie },
+    });
+    // "index.html" parses as a (garbage) token, never as a cookie-gated path.
+    expect(res.status).toBe(401);
+  });
 });
 
 describe('site preview: isolation between members', () => {
-  it("only ever resolves the CALLER's Draft — member A can never fetch member B's", async () => {
+  it("a token only ever resolves its OWN member's Draft — never another's", async () => {
     expect((await putText('index.html', '<h1>Ben</h1>', benCookie)).status).toBe(200);
 
-    // Same URL, different sessions, different Drafts.
-    const adaRes = await getPreview('/', adaCookie);
-    expect(await adaRes.text()).toBe(ADA_INDEX);
-    const benRes = await getPreview('/', benCookie);
-    expect(await benRes.text()).toBe('<h1>Ben</h1>');
+    // Same mint URL, different sessions → tokens for different Drafts.
+    const adaToken = await draftPreviewToken(adaCookie);
+    const benToken = await draftPreviewToken(benCookie);
+    expect(await (await getPreview(adaToken, '/')).text()).toBe(ADA_INDEX);
+    expect(await (await getPreview(benToken, '/')).text()).toBe('<h1>Ben</h1>');
 
-    // A file only ada has is a 404 for ben — there is no URL that names
-    // another member's Draft, so nothing to tamper with.
-    const benSteals = await getPreview('/style.css', benCookie);
+    // A file only ada has is a 404 under ben's token — a token names ONE
+    // member's Draft, so there is nothing to tamper with.
+    const benSteals = await getPreview(benToken, '/style.css');
     expect(benSteals.status).toBe(404);
   });
 
@@ -348,8 +409,9 @@ describe('site preview: isolation between members', () => {
   });
 });
 
-describe('site preview: Organiser-gated Revision preview', () => {
+describe('site preview: Organiser-minted Revision preview', () => {
   let revisionId: string;
+  let revisionToken: string;
 
   beforeAll(async () => {
     const adaId = await h.crewMemberIdByUsername('ada');
@@ -358,27 +420,35 @@ describe('site preview: Organiser-gated Revision preview', () => {
       { path: 'page2.html', content: Buffer.from('<h1>Page two</h1>') },
       { path: 'app.js', content: Buffer.from('export const frozen = true;') },
     ]);
+    revisionToken = await revisionPreviewToken(revisionId);
   });
 
-  function getRevisionPreview(path: string, cookie?: string): Promise<Response> {
-    return h.request(`/api/site/revisions/${revisionId}/preview${path}`, {
-      headers: cookie ? { cookie } : {},
+  async function revisionPreviewToken(id: string): Promise<string> {
+    const res = await h.request(`/api/site/revisions/${id}/preview-token`, {
+      headers: { cookie: organiserCookie },
     });
+    expect(res.status, 'expected 200 minting a Revision preview token').toBe(200);
+    return ((await res.json()) as { token: string }).token;
   }
 
-  it('serves any Revision by id to the Organiser, sandbox CSP on every response', async () => {
+  /** Token in the path, NO cookie — exactly what the sandboxed iframe sends. */
+  function getRevisionPreview(token: string, path: string): Promise<Response> {
+    return h.request(`/api/site/revisions/${revisionId}/preview/${token}${path}`);
+  }
+
+  it('serves any Revision by token, cookie-free, sandbox CSP on every response', async () => {
     for (const path of ['/', '']) {
-      const res = await getRevisionPreview(path, organiserCookie);
-      expect(res.status, `expected 200 for ".../preview${path}"`).toBe(200);
+      const res = await getRevisionPreview(revisionToken, path);
+      expect(res.status, `expected 200 for ".../preview/<token>${path}"`).toBe(200);
       expect(res.headers.get('content-security-policy')).toBe(CSP);
       expect(res.headers.get('cache-control')).toBe('no-cache');
       expect(await res.text()).toBe('<h1>Frozen snapshot</h1>');
     }
 
-    const page2 = await getRevisionPreview('/page2.html', organiserCookie);
+    const page2 = await getRevisionPreview(revisionToken, '/page2.html');
     expect(await page2.text()).toBe('<h1>Page two</h1>');
 
-    const js = await getRevisionPreview('/app.js', organiserCookie);
+    const js = await getRevisionPreview(revisionToken, '/app.js');
     expect(js.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
   });
 
@@ -386,34 +456,60 @@ describe('site preview: Organiser-gated Revision preview', () => {
     expect((await putText('index.html', '<h1>Edited after publish</h1>', adaCookie)).status).toBe(
       200,
     );
-    const res = await getRevisionPreview('/', organiserCookie);
+    const res = await getRevisionPreview(revisionToken, '/');
     expect(await res.text()).toBe('<h1>Frozen snapshot</h1>');
     // Restore for any later assertions.
     expect((await putText('index.html', ADA_INDEX, adaCookie)).status).toBe(200);
   });
 
-  it("refuses non-Organisers with 403 — including the Revision's own member", async () => {
-    expect((await getRevisionPreview('/', adaCookie)).status).toBe(403);
-    expect((await getRevisionPreview('/', benCookie)).status).toBe(403);
-    expect((await getRevisionPreview('/')).status).toBe(403);
+  it("refuses the MINT to non-Organisers with 403 — including the Revision's own member", async () => {
+    for (const cookie of [adaCookie, benCookie, undefined]) {
+      const res = await h.request(`/api/site/revisions/${revisionId}/preview-token`, {
+        headers: cookie ? { cookie } : {},
+      });
+      expect(res.status).toBe(403);
+    }
   });
 
-  it('answers a missing file, an unknown Revision, and a malformed id with a CSP-carrying 404', async () => {
-    const missing = await getRevisionPreview('/nothing.html', organiserCookie);
+  it('refuses serving with a garbage, expired, or WRONG-SCOPE token with 403', async () => {
+    expect((await getRevisionPreview('not-a-real-token', '/')).status).toBe(403);
+
+    const expired = mintPreviewToken(
+      h.previewTokenSecret,
+      { kind: 'revision', revisionId },
+      new Date(Date.now() - 1000),
+    );
+    expect((await getRevisionPreview(expired, '/')).status).toBe(403);
+
+    // A member's DRAFT token opens no Revision…
+    const adaDraftToken = await draftPreviewToken(adaCookie);
+    expect((await getRevisionPreview(adaDraftToken, '/')).status).toBe(403);
+
+    // …and a token for revision A opens no OTHER revision.
+    const otherToken = mintPreviewToken(
+      h.previewTokenSecret,
+      { kind: 'revision', revisionId: '00000000-0000-4000-8000-000000000000' },
+      new Date(Date.now() + 60_000),
+    );
+    expect((await getRevisionPreview(otherToken, '/')).status).toBe(403);
+  });
+
+  it('answers a missing file and an unknown Revision with a CSP-carrying 404, malformed mint ids too', async () => {
+    const missing = await getRevisionPreview(revisionToken, '/nothing.html');
     expect(missing.status).toBe(404);
     expect(missing.headers.get('content-security-policy')).toBe(CSP);
 
-    const unknown = await h.request(
-      '/api/site/revisions/00000000-0000-4000-8000-000000000000/preview/',
-      { headers: { cookie: organiserCookie } },
-    );
+    // A well-formed id that names nothing mints fine and serves a 404.
+    const unknownId = '00000000-0000-4000-8000-000000000000';
+    const unknownToken = await revisionPreviewToken(unknownId);
+    const unknown = await h.request(`/api/site/revisions/${unknownId}/preview/${unknownToken}/`);
     expect(unknown.status).toBe(404);
     expect(unknown.headers.get('content-security-policy')).toBe(CSP);
 
-    const malformed = await h.request('/api/site/revisions/not-a-uuid/preview/', {
+    // A malformed id can never name a Revision — refused at mint time.
+    const malformed = await h.request('/api/site/revisions/not-a-uuid/preview-token', {
       headers: { cookie: organiserCookie },
     });
     expect(malformed.status).toBe(404);
-    expect(malformed.headers.get('content-security-policy')).toBe(CSP);
   });
 });

@@ -4,6 +4,7 @@ import { type Context, Hono } from 'hono';
 import type { Auth } from './auth';
 import type { Database } from './db/client';
 import { crewMember } from './db/schema';
+import { mintPreviewToken, verifyPreviewToken, type PreviewScope } from './preview-token';
 import { NOT_FOUND_HTML, siteFileHeaders } from './site-serving';
 import { draftFileContent, revisionFileContent } from './site-store';
 
@@ -11,10 +12,12 @@ import { draftFileContent, revisionFileContent } from './site-store';
  * site-preview — the sandboxed preview surface: two gates over ONE serving
  * mechanism.
  *
- *   GET /api/site/preview/            the caller's OWN Draft (session-gated)
- *   GET /api/site/preview/:path
- *   GET /api/site/revisions/:revisionId/preview/         any Revision by id
- *   GET /api/site/revisions/:revisionId/preview/:path    (Organiser-gated)
+ *   GET /api/site/preview/token                     mint a Draft token (session-gated)
+ *   GET /api/site/preview/:token/                   the token's OWN Draft
+ *   GET /api/site/preview/:token/:path
+ *   GET /api/site/revisions/:revisionId/preview-token        mint (Organiser-gated)
+ *   GET /api/site/revisions/:revisionId/preview/:token/      the frozen Revision
+ *   GET /api/site/revisions/:revisionId/preview/:token/:path
  *
  * Files are served at REAL URLs (never `iframe srcdoc`), so relative links,
  * multi-page navigation, and ES module imports inside the preview all work —
@@ -29,10 +32,17 @@ import { draftFileContent, revisionFileContent } from './site-store';
  * attribute matches this CSP. Everything is `no-cache` (images included —
  * unlike live serving, a Draft edit must show up on the very next refresh).
  *
- * The Draft gate resolves the CALLER's crew_member from the session and only
- * ever serves that member's files — no member id travels in the URL, so there
- * is nothing to tamper with. The Revision gate is the organiser.ts guard; the
- * Verification queue (site.ts) reviews each PENDING Revision through it.
+ * The FILE routes are gated by a short-lived signed token in the URL path,
+ * never by the cookie: the sandbox's opaque origin has a null "site for
+ * cookies", so browsers withhold SameSite cookies from every subresource and
+ * in-preview navigation the document makes (verified in headless Chromium —
+ * only the iframe's own navigation carried the session). Riding the token in
+ * the PATH means every relative URL inside the member's HTML inherits it for
+ * free. Only the MINT endpoints check the caller: the session resolves the
+ * member's own crew_member (no member id travels in any URL), the Organiser
+ * gate covers Revisions. A leaked token is bounded — it reads one Draft or
+ * one frozen Revision, until PREVIEW_TOKEN_TTL_MS runs out.
+ *
  * File-response headers come from site-serving's siteFileHeaders, so preview
  * and live serving can never disagree on types.
  */
@@ -40,12 +50,23 @@ import { draftFileContent, revisionFileContent } from './site-store';
 export interface SitePreviewDeps {
   /** Better Auth instance, used to resolve the caller's session from headers. */
   auth: Auth;
-  /** The pooled db, for the Draft/Revision file reads and the gates. */
+  /** The pooled db, for the Draft/Revision file reads and the mint gates. */
   db: Database;
+  /** HMAC secret the preview tokens are signed with (domain-separated inside
+   * preview-token, so sharing the Better Auth secret is safe). */
+  previewTokenSecret: string;
 }
 
 /** The sandbox policy on EVERY preview response (matches the iframe attribute). */
 export const PREVIEW_CSP = 'sandbox allow-scripts';
+
+/**
+ * How long a minted preview token lives. Generous on purpose: the SPA mints a
+ * fresh token per preview (re)mount, so the TTL only has to outlast one
+ * uninterrupted look at a preview, and the token grants nothing but reading
+ * files its holder had already been shown.
+ */
+export const PREVIEW_TOKEN_TTL_MS = 60 * 60 * 1000;
 
 /** Shape of a Postgres uuid — checked before querying so a malformed Revision
  * id in the URL reads as not-found rather than a database cast error. */
@@ -81,22 +102,27 @@ function canonicalPath(raw: string): string | null {
   return validated.ok ? validated.value : null;
 }
 
-/** The caller's crew_member id is resolved once by the gate, then trusted. */
-type DraftPreviewEnv = { Variables: { crewMemberId: string } };
+/** The minted-token response body, shared by both mint endpoints. */
+function mintedResponse(c: Context, secret: string, scope: PreviewScope): Response {
+  const expiresAt = new Date(Date.now() + PREVIEW_TOKEN_TTL_MS);
+  const token = mintPreviewToken(secret, scope, expiresAt);
+  return c.json({ ok: true, token, expiresAt: expiresAt.toISOString() }, 200);
+}
 
 /**
- * The session-gated own-Draft preview. Mounted at /api/site/preview. Both
- * `/preview` and `/preview/` serve the index (createApp is non-strict; a
- * sub-app's own strict option would be lost in the route() merge) — the SPA
- * iframe uses the trailing-slash form so relative links resolve correctly.
+ * The Draft preview surface. Mounted at /api/site/preview. `/token` (static,
+ * so it wins over the `:token` param) is the ONLY cookie-gated route: it
+ * resolves the CALLER's own crew_member and mints a token for exactly that
+ * Draft — member A holds no URL that names member B's files. The file routes
+ * trust the token alone. Both `/:token` and `/:token/` serve the index
+ * (createApp is non-strict; a sub-app's own strict option would be lost in
+ * the route() merge) — the SPA iframe uses the trailing-slash form so
+ * relative links resolve correctly.
  */
-export function createDraftPreviewApp(deps: SitePreviewDeps): Hono<DraftPreviewEnv> {
-  const app = new Hono<DraftPreviewEnv>();
+export function createDraftPreviewApp(deps: SitePreviewDeps): Hono {
+  const app = new Hono();
 
-  // The Draft gate: session → the caller's OWN crew_member. The preview can
-  // only ever resolve the caller's Draft — member A has no URL that names
-  // member B's files.
-  app.use('*', async (c, next) => {
+  app.get('/token', async (c) => {
     const authed = await deps.auth.api.getSession({ headers: c.req.raw.headers });
     const userId = authed?.user.id;
     if (userId) {
@@ -107,9 +133,10 @@ export function createDraftPreviewApp(deps: SitePreviewDeps): Hono<DraftPreviewE
         .limit(1);
       const member = rows[0];
       if (member) {
-        c.set('crewMemberId', member.id);
-        await next();
-        return;
+        return mintedResponse(c, deps.previewTokenSecret, {
+          kind: 'draft',
+          crewMemberId: member.id,
+        });
       }
     }
     return c.json(
@@ -118,33 +145,61 @@ export function createDraftPreviewApp(deps: SitePreviewDeps): Hono<DraftPreviewE
     );
   });
 
-  async function serveDraftFile(c: Context<DraftPreviewEnv>, path: string): Promise<Response> {
-    const content = await draftFileContent(deps.db, c.get('crewMemberId'), path);
+  /** The Draft a token unlocks, or null for any refusal (garbage, expired,
+   * or a Revision-scoped token presented here). */
+  function draftIdFromToken(token: string): string | null {
+    const scope = verifyPreviewToken(deps.previewTokenSecret, token, new Date());
+    return scope?.kind === 'draft' ? scope.crewMemberId : null;
+  }
+
+  async function serveDraftFile(c: Context, token: string, path: string): Promise<Response> {
+    const crewMemberId = draftIdFromToken(token);
+    if (crewMemberId == null) {
+      return c.json(
+        { ok: false, error: 'unauthenticated', message: 'This preview link has expired.' },
+        401,
+      );
+    }
+    const content = await draftFileContent(deps.db, crewMemberId, path);
     if (content == null) return previewNotFound(c);
     return previewFile(c, path, content);
   }
 
-  app.get('/', (c) => serveDraftFile(c, SITE_INDEX_PATH));
+  app.get('/:token', (c) => serveDraftFile(c, c.req.param('token'), SITE_INDEX_PATH));
 
-  app.get('/:path', (c) => {
+  app.get('/:token/:path', (c) => {
     const path = canonicalPath(c.req.param('path'));
-    if (path == null) return Promise.resolve(previewNotFound(c));
-    return serveDraftFile(c, path);
+    if (path == null) {
+      // Only a live token gets even the friendly 404 — refusals stay uniform.
+      if (draftIdFromToken(c.req.param('token')) == null) {
+        return c.json(
+          { ok: false, error: 'unauthenticated', message: 'This preview link has expired.' },
+          401,
+        );
+      }
+      return previewNotFound(c);
+    }
+    return serveDraftFile(c, c.req.param('token'), path);
   });
 
   return app;
 }
 
 /**
- * The Organiser-gated Revision preview. Mounted at /api/site/revisions. Same
- * guard as organiser.ts: a valid session whose crew_member carries the
- * Organiser flag; every other caller is refused with 403. Addresses any
- * Revision by id — Verification reviews the frozen snapshot, never the Draft.
+ * The Revision preview surface. Mounted at /api/site/revisions. The mint
+ * route carries the organiser.ts guard — a valid session whose crew_member
+ * has the Organiser flag; every other caller is refused with 403 — and its
+ * token names ONE Revision by id. The file routes trust the token alone,
+ * refusing any token whose scope is not exactly the Revision in the URL. The
+ * Verification queue (site.ts) reviews each PENDING Revision through this.
  */
 export function createRevisionPreviewApp(deps: SitePreviewDeps): Hono {
   const app = new Hono();
 
-  app.use('*', async (c, next) => {
+  const forbidden = (c: Context): Response =>
+    c.json({ ok: false, error: 'forbidden', message: 'Organisers only.' }, 403);
+
+  app.get('/:revisionId/preview-token', async (c) => {
     const authed = await deps.auth.api.getSession({ headers: c.req.raw.headers });
     const userId = authed?.user.id;
     if (userId) {
@@ -155,34 +210,40 @@ export function createRevisionPreviewApp(deps: SitePreviewDeps): Hono {
         .limit(1);
       const member = rows[0];
       if (member && isOrganiser(member)) {
-        await next();
-        return;
+        const revisionId = c.req.param('revisionId');
+        // A malformed id can never name a Revision — refuse at mint time.
+        if (!UUID_PATTERN.test(revisionId)) return previewNotFound(c);
+        return mintedResponse(c, deps.previewTokenSecret, { kind: 'revision', revisionId });
       }
     }
-    return c.json({ ok: false, error: 'forbidden', message: 'Organisers only.' }, 403);
+    return forbidden(c);
   });
 
   async function serveRevisionFile(
     c: Context,
     revisionId: string,
+    token: string,
     path: string,
   ): Promise<Response> {
-    // A malformed id can never name a Revision — 404 like any missing file
-    // (still carrying the CSP), instead of a uuid cast error from Postgres.
-    if (!UUID_PATTERN.test(revisionId)) return previewNotFound(c);
+    const scope = verifyPreviewToken(deps.previewTokenSecret, token, new Date());
+    // The token must name EXACTLY the Revision in the URL — a Draft token or
+    // another Revision's token opens nothing here.
+    if (scope?.kind !== 'revision' || scope.revisionId !== revisionId) {
+      return forbidden(c);
+    }
     const content = await revisionFileContent(deps.db, revisionId, path);
     if (content == null) return previewNotFound(c);
     return previewFile(c, path, content);
   }
 
-  app.get('/:revisionId/preview', (c) =>
-    serveRevisionFile(c, c.req.param('revisionId'), SITE_INDEX_PATH),
+  app.get('/:revisionId/preview/:token', (c) =>
+    serveRevisionFile(c, c.req.param('revisionId'), c.req.param('token'), SITE_INDEX_PATH),
   );
 
-  app.get('/:revisionId/preview/:path', (c) => {
+  app.get('/:revisionId/preview/:token/:path', (c) => {
     const path = canonicalPath(c.req.param('path'));
     if (path == null) return Promise.resolve(previewNotFound(c));
-    return serveRevisionFile(c, c.req.param('revisionId'), path);
+    return serveRevisionFile(c, c.req.param('revisionId'), c.req.param('token'), path);
   });
 
   return app;

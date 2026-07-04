@@ -13,6 +13,7 @@ import {
   fetchMySite,
   fetchOrganiserMembers,
   fetchPendingVerifications,
+  fetchRevisionPreviewToken,
   MY_SITE_QUERY_KEY,
   ORGANISER_MEMBERS_QUERY_KEY,
   OrganiserForbiddenError,
@@ -818,13 +819,8 @@ function VerificationSection() {
                   </button>
                 </div>
               </div>
-              <iframe
-                className="verification-preview-frame"
-                src={`${API_URL}/api/site/revisions/${encodeURIComponent(claim.revisionId)}/preview/`}
-                // Matches the API's Content-Security-Policy: sandbox
-                // allow-scripts. NO allow-same-origin: the frozen Revision
-                // runs as an opaque origin.
-                sandbox="allow-scripts"
+              <RevisionPreviewFrame
+                revisionId={claim.revisionId}
                 title={`Pending Personal site: ${personalSiteHost(claim.slug)}`}
               />
             </li>
@@ -832,6 +828,41 @@ function VerificationSection() {
         </ul>
       )}
     </>
+  );
+}
+
+/**
+ * One frozen Revision in a sandboxed preview iframe. The preview URLs carry a
+ * minted token (Organiser-gated mint) because the sandbox's opaque origin
+ * sends no cookies — the token rides the path, so every relative link and
+ * subresource inside the Revision inherits it.
+ */
+function RevisionPreviewFrame({ revisionId, title }: { revisionId: string; title: string }) {
+  const tokenQuery = useQuery({
+    queryKey: ['site', 'revision-preview-token', revisionId],
+    queryFn: () => fetchRevisionPreviewToken(revisionId),
+    retry: false,
+    staleTime: Infinity,
+  });
+
+  if (!tokenQuery.data) {
+    return (
+      <p className="muted">
+        {tokenQuery.error
+          ? 'Could not open this preview. Reload to try again.'
+          : 'Opening preview…'}
+      </p>
+    );
+  }
+  return (
+    <iframe
+      className="verification-preview-frame"
+      src={`${API_URL}/api/site/revisions/${encodeURIComponent(revisionId)}/preview/${tokenQuery.data}/`}
+      // Matches the API's Content-Security-Policy: sandbox allow-scripts.
+      // NO allow-same-origin: the frozen Revision runs as an opaque origin.
+      sandbox="allow-scripts"
+      title={title}
+    />
   );
 }
 
