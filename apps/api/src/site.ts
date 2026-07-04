@@ -13,7 +13,7 @@ import { and, eq, isNotNull, ne } from 'drizzle-orm';
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import type { Auth } from './auth';
-import type { Database } from './db/client';
+import { type Database, isUniqueViolation } from './db/client';
 import { crewMember, siteRevision, user as userTable } from './db/schema';
 import { createSiteChatApp, type SiteChatConfig, type SiteChatFetch } from './site-chat';
 import { createDraftPreviewApp, createRevisionPreviewApp } from './site-preview';
@@ -317,10 +317,26 @@ export function createSiteApp(deps: SiteDeps): Hono {
       }
 
       const now = new Date();
-      await deps.db
-        .update(crewMember)
-        .set({ slug: validation.value, slug_claimed_at: now, updated_at: now })
-        .where(eq(crewMember.id, member.id));
+      try {
+        await deps.db
+          .update(crewMember)
+          .set({ slug: validation.value, slug_claimed_at: now, updated_at: now })
+          .where(eq(crewMember.id, member.id));
+      } catch (error) {
+        // A concurrent claim beat us between the check above and this write;
+        // the slug UNIQUE constraint is the arbiter.
+        if (isUniqueViolation(error)) {
+          return c.json(
+            {
+              ok: false,
+              error: 'slug_taken',
+              message: 'That Personal-site name is already taken. Please choose another.',
+            },
+            409,
+          );
+        }
+        throw error;
+      }
       member.slug = validation.value;
     }
 

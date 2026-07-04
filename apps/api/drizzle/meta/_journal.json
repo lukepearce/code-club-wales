@@ -36,6 +36,13 @@
       "when": 1783169486496,
       "tag": "0004_unusual_sentry",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1783171726072,
+      "tag": "0005_illegal_mojo",
+      "breakpoints": true
     }
   ]
 }

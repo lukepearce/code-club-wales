@@ -3,7 +3,7 @@ import { and, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Auth } from './auth';
-import type { Database } from './db/client';
+import { type Database, isUniqueViolation } from './db/client';
 import { crewMember } from './db/schema';
 
 /**
@@ -141,10 +141,26 @@ export function createSlugApp(deps: SlugDeps): Hono {
     }
 
     const now = new Date();
-    await deps.db
-      .update(crewMember)
-      .set({ slug, slug_claimed_at: now, updated_at: now })
-      .where(eq(crewMember.id, member.id));
+    try {
+      await deps.db
+        .update(crewMember)
+        .set({ slug, slug_claimed_at: now, updated_at: now })
+        .where(eq(crewMember.id, member.id));
+    } catch (error) {
+      // A concurrent claim beat us between the check above and this write; the
+      // slug UNIQUE constraint is the arbiter.
+      if (isUniqueViolation(error)) {
+        return c.json(
+          {
+            ok: false,
+            error: 'slug_taken',
+            message: 'That Personal-site name is already taken. Please choose another.',
+          },
+          409,
+        );
+      }
+      throw error;
+    }
 
     return c.json({ ok: true, slug, slugClaimedAt: now.toISOString() }, 200);
   });

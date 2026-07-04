@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { isUniqueViolation } from '../src/db/client';
 import { crewMember, user as userTable } from '../src/db/schema';
 import { setupTestApp, type TestHarness, TURNSTILE_VALID_TOKEN } from './harness';
 
@@ -238,6 +239,30 @@ describe('slug: claim', () => {
 
     // The original slug is unchanged.
     expect((await memberByUsername('fin'))?.slug).toBe('fin-first');
+  });
+
+  it('backs the check-then-set with a DB UNIQUE constraint (the race arbiter)', async () => {
+    // Two simultaneous claims can both pass the friendly pre-check; the slug
+    // column's UNIQUE constraint is what makes the loser fail instead of
+    // double-claiming. Prove the constraint bites on a direct write that
+    // bypasses the route's pre-check entirely.
+    const cookie = await joinAdmittedSignedIn('gail');
+    expect((await claimSlug({ slug: 'gail-games' }, cookie)).status).toBe(200);
+
+    await joinAdmittedSignedIn('hana');
+    const hana = await memberByUsername('hana');
+    const raced = await h.db
+      .update(crewMember)
+      .set({ slug: 'gail-games' })
+      .where(eq(crewMember.id, hana!.id))
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    // The write was refused, and the routes' race handler recognises it (the
+    // wrapped pg error carries SQLSTATE 23505 in its cause chain).
+    expect(raced).not.toBeNull();
+    expect(isUniqueViolation(raced)).toBe(true);
   });
 });
 

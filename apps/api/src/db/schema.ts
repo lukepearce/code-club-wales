@@ -108,8 +108,10 @@ export const crewMember = pgTable('crew_member', {
   admitted_at: timestamp('admitted_at', { withTimezone: true }),
   // Organiser-opened 5-minute password-reset window; NULL when closed.
   reset_allowed_until: timestamp('reset_allowed_until', { withTimezone: true }),
-  // Personal-site slug (claimed + verified later; OUT OF SCOPE for v1 accounts).
-  slug: text('slug'),
+  // Personal-site slug. UNIQUE so two concurrent claims can never double-claim
+  // a name — the claim routes' check-then-set is a courtesy for friendly
+  // errors; this constraint is the truth (races surface as slug_taken).
+  slug: text('slug').unique(),
   slug_claimed_at: timestamp('slug_claimed_at', { withTimezone: true }),
   slug_verified_at: timestamp('slug_verified_at', { withTimezone: true }),
   // The Revision `<slug>.codeclub.wales` serves. THE serving invariant: a site
