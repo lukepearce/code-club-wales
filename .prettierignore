@@ -5,3 +5,4 @@
 **/*.gen.ts
 pnpm-lock.yaml
 apps/api/drizzle/**
+apps/web/vendor/**
