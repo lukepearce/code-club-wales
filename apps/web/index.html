@@ -41,6 +41,11 @@
     <h1 id="hello">Make something</h1>
     <div class="starters" id="starters"></div>
   </section>
+  <section class="tuts">
+    <h2>Tutorials</h2>
+    <p class="tuts-sub">Build something step by step. Each step explains one idea, then you check your code.</p>
+    <div class="starters" id="tutorials"></div>
+  </section>
   <section class="mine">
     <div class="mine-head">
       <h2>My projects</h2>
@@ -53,9 +58,17 @@
 <!-- ===== Editor ===== -->
 <main id="ide" class="ide" hidden>
   <aside class="files">
+    <div class="side-tabs" id="sideTabs" role="tablist" hidden>
+      <button role="tab" data-tab="lesson">Lesson</button>
+      <button role="tab" data-tab="files">Files</button>
+      <button class="icon" id="sideCollapse" title="Hide this panel">«</button>
+    </div>
+    <div class="lesson" id="lessonPanel" hidden></div>
+    <div class="files-box" id="filesBox">
     <div class="files-head">
-      <span>Files</span>
-      <span>
+      <button class="icon" id="filesToggle" title="Hide files" aria-controls="fileList">«</button>
+      <span class="files-title">Files</span>
+      <span class="files-tools">
         <button class="icon" id="newFileBtn" title="New file">+</button>
         <label class="icon" title="Add an image" id="uploadLabel">
           <svg viewBox="0 0 16 16"><path d="M2 3h12v10H2zM3 12l3.5-4 2.5 3 2-2 2 3z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
@@ -65,6 +78,7 @@
     </div>
     <ul id="fileList" class="file-list"></ul>
     <div class="libs-on" id="libsOn"></div>
+    </div>
   </aside>
 
   <section class="editor-wrap">
@@ -83,12 +97,12 @@
       </span>
     </div>
     <div class="stage" id="stage">
-      <div class="stage-empty" id="stageEmpty">Press <b>Run</b> to see your code go.</div>
+      <div class="stage-empty" id="stageEmpty"><span>Press <b>Run</b> to see your code go.</span></div>
     </div>
     <div class="console">
       <div class="out-head">
         <span>Console</span>
-        <span class="out-tools"><button class="icon wide" id="clearBtn">Clear</button></span>
+        <span class="out-tools"><button class="icon wide" id="clearBtn">Clear</button><button class="icon wide" id="consoleToggle" aria-controls="log">Hide</button></span>
       </div>
       <div class="log" id="log" role="log" aria-live="polite"></div>
       <form class="repl" id="repl" autocomplete="off">
@@ -121,6 +135,7 @@
 <script src="vendor/cm/mode/css.js"></script>
 <script src="vendor/cm/mode/xml.js"></script>
 <script src="vendor/cm/mode/htmlmixed.js"></script>
+<script src="vendor/cm/mode/jsx.js"></script>
 <script src="vendor/cm/mode/python.js"></script>
 <script src="vendor/cm/addon/closebrackets.js"></script>
 <script src="vendor/cm/addon/closetag.js"></script>
@@ -128,9 +143,12 @@
 <script src="vendor/cm/addon/comment.js"></script>
 <script src="vendor/cm/addon/active-line.js"></script>
 <script src="vendor/cm/addon/lint.js"></script>
+<script src="vendor/cm/addon/runmode.js"></script>
 <script src="vendor/acorn.min.js"></script>
 <!-- No accounts on this deploy yet: projects save in the browser and can be exported. -->
 <script>window.SPARK_SERVER = false;</script>
+<script src="docs.js"></script>
+<script src="lessons.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

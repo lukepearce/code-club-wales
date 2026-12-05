@@ -76,7 +76,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .ide{height:calc(100% - 56px);display:grid;grid-template-columns:190px minmax(0,1fr) 6px var(--outW,42%);}
 .with-banner .ide,.with-banner .home{height:calc(100% - 56px - 38px)}
 .files{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:auto}
-.files-head,.out-head{display:flex;justify-content:space-between;align-items:center;padding:6px 8px 6px 12px;font-size:13px;font-weight:700;color:var(--muted);text-transform:none;letter-spacing:.02em;min-height:40px}
+.files-head,.out-head{display:flex;justify-content:space-between;gap:4px;align-items:center;padding:6px 8px 6px 12px;font-size:13px;font-weight:700;color:var(--muted);text-transform:none;letter-spacing:.02em;min-height:40px}
 .file-list{list-style:none;margin:0;padding:0 6px}
 .file-list li{display:flex;align-items:center;border-radius:8px}
 .file-list li button.f{flex:1;text-align:left;border:0;background:none;padding:8px;cursor:pointer;display:flex;gap:8px;align-items:center;font-family:var(--code);font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -159,6 +159,68 @@ button,input,select,textarea{font:inherit;color:inherit}
 .CodeMirror-lint-message{padding-left:0;background:none}
 .CodeMirror-lint-message-error::before{content:"Oops: ";font-weight:700;color:#ff8a96}
 
+/* hover help */
+.doc-tip{position:fixed;z-index:90;max-width:min(440px,92vw);padding:10px 14px 8px;border-radius:12px;background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.35);font:14px/1.45 var(--ui);pointer-events:none}
+.doc-tip .dt-sig{font:600 14px/1.4 var(--code);color:var(--t-def);margin-bottom:4px;word-break:break-word}
+.doc-tip .dt-desc{margin-bottom:6px}
+.doc-tip .dt-params{margin:0 0 6px;padding-left:18px}
+.doc-tip .dt-params li{margin:2px 0}
+.doc-tip code{font-family:var(--code);color:var(--t-attr)}
+.doc-tip .dt-meta{color:var(--muted);font-size:12px}
+.doc-tip .dt-also,.doc-tip .dt-ret{font-size:13px;color:var(--muted);margin-bottom:4px}
+.doc-tip .dt-src{font-size:11px;color:var(--muted);text-align:right;opacity:.8}
+
+/* hide/show panels */
+.files-head .files-title{flex:1;padding-left:4px}
+.ide.files-hidden{grid-template-columns:40px minmax(0,1fr) 6px var(--outW,42%)}
+.ide.files-hidden .files-title,.ide.files-hidden .files-tools,.ide.files-hidden .file-list,.ide.files-hidden .libs-on{display:none}
+.ide.files-hidden .files-head{padding:6px 4px;justify-content:center}
+.output.console-hidden .log,.output.console-hidden .repl{display:none}
+.output.console-hidden .console{flex:none;min-height:0}
+.output.console-hidden .stage{margin-bottom:0}
+#consoleToggle.alert{color:#ff8a96;font-weight:700}
+
+/* tutorials */
+.tuts{max-width:1240px;margin-top:36px}
+.tuts h2{margin:0 0 4px}
+.tuts-sub{margin:0 0 12px;color:var(--muted)}
+.card small.lvl{display:block;margin-top:4px;font-size:12px;opacity:.85}
+.ide.has-lesson{grid-template-columns:340px minmax(0,1fr) 6px var(--outW,38%)}
+.ide.has-lesson .files{overflow:hidden}
+.ide.files-hidden.has-lesson{grid-template-columns:40px minmax(0,1fr) 6px var(--outW,42%)}
+.ide.files-hidden .side-tabs,.ide.files-hidden .lesson{display:none!important}
+.ide.files-hidden .files-box{display:block!important}
+.side-tabs{display:flex;gap:4px;align-items:center;padding:8px 8px 0;border-bottom:1px solid var(--line)}
+.side-tabs [role=tab]{flex:1;height:38px;border:0;border-radius:10px 10px 0 0;background:transparent;color:var(--muted);font-weight:700;cursor:pointer}
+.side-tabs [role=tab].on{background:var(--panel2);color:var(--ink);box-shadow:inset 0 -3px var(--accent)}
+.files-box{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto}
+.lesson{display:flex;flex-direction:column;flex:1;min-height:0}
+.ls-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:12px 16px 6px}
+.ls-title{font-weight:800}
+.ls-count{font-size:13px;color:var(--muted);white-space:nowrap}
+.ls-bar{height:6px;margin:0 16px 4px;border-radius:6px;background:var(--panel2);overflow:hidden}
+.ls-bar i{display:block;height:100%;background:var(--run);border-radius:6px;transition:width .3s}
+.ls-body{flex:1;min-height:0;overflow:auto;padding:6px 16px 16px;font-size:15px;line-height:1.55}
+.ls-body h3{font-size:19px;line-height:1.25;margin:8px 0 8px}
+.ls-body p{margin:0 0 10px}
+.ls-body ul{margin:0 0 10px;padding-left:20px}
+.ls-body li{margin:4px 0}
+.ls-body code{font-family:var(--code);font-size:.92em;background:var(--panel2);padding:1px 5px;border-radius:5px}
+.ls-tick{color:var(--run)}
+.ls-code{margin:10px 0 12px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.ls-code-head{display:flex;justify-content:space-between;align-items:center;padding:2px 4px 2px 10px;background:var(--panel2);font-size:13px}
+.ls-file{background:none;border:0;padding:4px 0;font:600 13px var(--code);color:var(--t-def);cursor:pointer;text-decoration:underline dotted}
+.ls-code pre{margin:0;padding:8px 0;overflow-x:auto;font:13px/1.55 var(--code);background:var(--bg);color:var(--t-var)}
+.ls-line{display:block;white-space:pre;padding:0 12px;min-height:1.55em}
+.ls-new{background:rgba(47,191,113,.15);box-shadow:inset 3px 0 var(--run)}
+.ls-result{margin-top:8px;padding:0;border-radius:10px;font-weight:600}
+.ls-result.ok{padding:10px 12px;background:rgba(47,191,113,.16);color:var(--ink);box-shadow:inset 3px 0 var(--run)}
+.ls-result.hint{padding:10px 12px;background:rgba(255,196,0,.14);color:var(--ink);box-shadow:inset 3px 0 #ffc400}
+.ls-nav{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
+.ls-nav .btn{flex:0 0 auto;justify-content:center;padding:0 12px;font-size:14px}
+.ls-nav [data-ls=check],.ls-nav [data-ls=restart]{flex:1}
+.ls-nav .btn[disabled]{opacity:.45;cursor:default}
+
 /* menus, modals, toast */
 .menu{position:fixed;z-index:50;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 12px 40px rgba(0,0,0,.35);display:flex;flex-direction:column;min-width:220px}
 .menu button{background:none;border:0;text-align:left;padding:10px 12px;border-radius:8px;cursor:pointer}
@@ -198,6 +260,9 @@ button,input,select,textarea{font:inherit;color:inherit}
   .files{border-right:0;border-bottom:1px solid var(--line);max-height:none}
   .file-list{display:flex;flex-wrap:wrap;gap:4px;padding-bottom:6px}
   .libs-on{display:none}
+  .ide.has-lesson .files{overflow:visible}
+  .ls-body{max-height:60vh}
+  .ide.files-hidden .files{max-height:44px}
   .editor-wrap{height:55vh}
   .splitter{display:none}
   .output{height:85vh}
