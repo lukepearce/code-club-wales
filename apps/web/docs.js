@@ -235,5 +235,90 @@
     D('DOWN_ARROW', 'The down arrow key. Use with keyIsDown(DOWN_ARROW).')
   ]);
 
-  window.SPARK_DOCS = { js: js, py: py, three: three, matter: matter, confetti: confetti, anime: anime, p5extra: p5extra };
+
+  var kaplay = set([
+    D('kaplay([options])', 'Starts KAPLAY and makes the game screen. Call it once, at the top of your game.', { options: 'Like { width: 640, height: 400, background: "#1e1e3c", letterbox: true }.' }),
+    D('loadBean()', 'Loads “bean”, a friendly built-in character, so you can use sprite("bean").'),
+    D('loadSprite(name, url)', 'Loads a picture so you can use it with sprite(name).', { name: 'A name to call it, like "dog".', url: 'The image file in your project, like "dog.png".' }),
+    D('add(components)', 'Adds a game object to the screen. You build it from a list of components.', { components: 'A list like [sprite("bean"), pos(80, 40), area(), body(), "player"]. Text in quotes becomes a tag.' }, 'the game object, so you can store it: const player = add([...])'),
+    D('destroy(obj)', 'Removes a game object from the game.', { obj: 'The object to remove.' }),
+    D('destroyAll(tag)', 'Removes every object with a tag.', { tag: 'Like "enemy".' }),
+    D('get(tag)', 'Finds all game objects with a tag.', { tag: 'Like "coin".' }, 'a list of objects'),
+    D('sprite(name, [options])', 'Component: draws a picture you loaded.', { name: 'Like "bean".', options: 'Like { width: 64 } or { flipX: true }.' }),
+    D('pos(x, y)', 'Component: where the object is. (0, 0) is the top-left corner.', { x: 'Left/right in pixels.', y: 'Up/down in pixels. Bigger is lower.' }),
+    D('rect(width, height, [options])', 'Component: draws a rectangle.', { width: 'Width in pixels.', height: 'Height in pixels.', options: 'Like { radius: 8 } for round corners.' }),
+    D('circle(radius, [options])', 'Component: draws a circle.', { radius: 'How big.', options: 'Extra settings.' }),
+    D('text(txt, [options])', 'Component: draws text.', { txt: 'What to write.', options: 'Like { size: 32 }.' }),
+    D('color(r, g, b)', 'Component: the colour of the object. color("#ff7a59") works too.', { r: 'Red 0–255 (or a colour code in quotes).', g: 'Green 0–255.', b: 'Blue 0–255.' }),
+    D('outline([width], [color])', 'Component: draws a line around the shape.', { width: 'Thickness.', color: 'Like rgb(0, 0, 0).' }),
+    D('anchor(where)', 'Component: which point of the object pos() refers to.', { where: '"topleft" (default), "center", "botleft", "bot"…' }),
+    D('area([options])', 'Component: gives the object a hit box, so it can collide and be clicked.', { options: 'Like { scale: 0.8 } for a smaller hit box.' }),
+    D('body([options])', 'Component: makes gravity pull the object, and lets it stand on things.', { options: 'Use { isStatic: true } for things that never move, like the floor.' }),
+    D('move(direction, speed)', 'Component: keeps the object moving in a direction every frame.', { direction: 'LEFT, RIGHT, UP, DOWN, or an angle in degrees.', speed: 'Pixels per second.' }),
+    D('offscreen([options])', 'Component: lets you do something when the object leaves the screen.', { options: 'Use { destroy: true } to remove it automatically.' }),
+    D('lifespan(seconds)', 'Component: the object disappears after this many seconds.', { seconds: 'How long it lasts.' }),
+    D('scale(amount)', 'Component: makes the object bigger or smaller. 2 is double size.', { amount: 'How much to scale.' }),
+    D('rotate(angle)', 'Component: turns the object.', { angle: 'Degrees.' }),
+    D('opacity(amount)', 'Component: how see-through the object is.', { amount: '1 is solid, 0 is invisible.' }),
+    D('setGravity(strength)', 'Sets how hard gravity pulls objects that have body().', { strength: 'Try 1600.' }),
+    D('setBackground(color)', 'Changes the background colour.', { color: 'Like rgb(30, 30, 60) or "#1e1e3c".' }),
+    D('onKeyPress(key, action)', 'Runs your function once each time a key is pressed.', { key: 'Like "space", "left", "a" or "enter".', action: 'The function to run.' }),
+    D('onKeyDown(key, action)', 'Runs your function every frame while a key is held down. Good for moving.', { key: 'Like "left" or "right".', action: 'The function to run.' }),
+    D('onKeyRelease(key, action)', 'Runs your function when a key is let go.', { key: 'Which key.', action: 'The function to run.' }),
+    D('onMousePress(action)', 'Runs your function when the mouse is clicked.', { action: 'The function to run.' }),
+    D('onUpdate([tag], action)', 'Runs your function every frame (about 60 times a second).', { tag: 'Only for objects with this tag (optional).', action: 'The function to run.' }),
+    D('onCollide(tag1, tag2, action)', 'Runs your function when an object tagged tag1 touches one tagged tag2.', { tag1: 'Like "player".', tag2: 'Like "enemy".', action: 'Gets the two objects.' }),
+    D('.onCollide(tag, action)', 'Runs your function when this object touches something with the tag. Both need area().', { tag: 'Like "tree".', action: 'The function to run. It gets the other object.' }),
+    D('.onClick(action)', 'Runs your function when this object is clicked. It needs area().', { action: 'The function to run.' }),
+    D('.onUpdate(action)', 'Runs your function every frame for this object.', { action: 'The function to run.' }),
+    D('.jump([force])', 'Makes the object jump. It needs body().', { force: 'How high. Default is 640.' }),
+    D('.isGrounded()', 'Checks if the object is standing on something. It needs body().', {}, 'true or false'),
+    D('.move(x, y)', 'Moves this object by a speed, for this frame. Use it inside onKeyDown or onUpdate.', { x: 'Pixels per second left (−) or right (+).', y: 'Pixels per second up (−) or down (+).' }),
+    D('.moveTo(x, y, [speed])', 'Moves this object towards a spot.', { x: 'Target x.', y: 'Target y.', speed: 'Pixels per second. Leave it out to jump straight there.' }),
+    D('.pos', 'Where this object is. Use .pos.x and .pos.y.'),
+    D('.text', 'The words a text() object shows. Change it to update a score: label.text = "Score: " + score.'),
+    D('.destroy()', 'Removes this object from the game.'),
+    D('scene(name, setup)', 'Makes a scene, like “game” or “game over”. Everything added inside it belongs to that scene.', { name: 'Like "game".', setup: 'A function that builds the scene. It can take values passed to go().' }),
+    D('go(name, ...args)', 'Switches to a scene and starts it fresh.', { name: 'The scene name.', args: 'Values to pass to the scene, like the score.' }),
+    D('wait(seconds, action)', 'Runs your function once after a wait.', { seconds: 'How long to wait.', action: 'The function to run.' }),
+    D('loop(seconds, action)', 'Runs your function again and again with a gap.', { seconds: 'The gap.', action: 'The function to run.' }),
+    D('rand(min, max)', 'A random number between min and max (with decimals).', { min: 'Smallest.', max: 'Biggest.' }),
+    D('randi(min, max)', 'A random whole number from min up to (not including) max.', { min: 'Smallest.', max: 'One more than the biggest.' }),
+    D('choose(items)', 'Picks one thing at random from a list.', { items: 'The list.' }),
+    D('shake([amount])', 'Shakes the screen!', { amount: 'How much. Try 12.' }),
+    D('addKaboom(position)', 'Shows a cartoon explosion.', { position: 'Where, like player.pos.' }),
+    D('width()', 'How wide the game screen is, in pixels.'),
+    D('height()', 'How tall the game screen is, in pixels.'),
+    D('center()', 'The middle of the screen, as a position.'),
+    D('vec2(x, y)', 'Makes a position or direction with x and y.', { x: 'x.', y: 'y.' }),
+    D('rgb(r, g, b)', 'Makes a colour from red, green and blue (0–255).', { r: 'Red.', g: 'Green.', b: 'Blue.' }),
+    D('dt()', 'How many seconds the last frame took. Multiply speeds by dt() for smooth movement.'),
+    D('time()', 'How many seconds since the game started.'),
+    D('isKeyDown(key)', 'Checks if a key is held down right now.', { key: 'Like "left".' }, 'true or false'),
+    D('mousePos()', 'Where the mouse is, as a position.'),
+    D('LEFT', 'The direction left, for move(LEFT, speed).'),
+    D('RIGHT', 'The direction right, for move(RIGHT, speed).'),
+    D('UP', 'The direction up, for move(UP, speed).'),
+    D('DOWN', 'The direction down, for move(DOWN, speed).'),
+    D('debug.log(text)', 'Shows a message on the game screen, for checking things.', { text: 'What to show.' })
+  ]);
+
+  var react = set([
+    D('useState(initialValue)', 'Gives a component a memory. When you change it with the setter, React redraws the component.', { initialValue: 'What it starts as, like 0, "" or [].' }, 'a pair: [value, setValue]. Write const [count, setCount] = useState(0)'),
+    D('useEffect(setup, [dependencies])', 'Runs code after the component appears, like starting a timer or loading data.', { setup: 'The function to run. It can return a clean-up function.', dependencies: 'A list of values. The effect runs again when they change. [] means only once.' }),
+    D('useRef(initialValue)', 'A box that keeps a value between redraws without causing one. Also used to grab an element: ref={myRef}.', { initialValue: 'What it starts as.' }, 'an object with .current'),
+    D('useMemo(calculate, dependencies)', 'Remembers the result of a slow calculation until its inputs change.', { calculate: 'A function that returns the value.', dependencies: 'Values it depends on.' }),
+    D('createRoot(container)', 'Gets React ready to draw inside an element on the page.', { container: 'Usually document.getElementById("root").' }, 'a root, which you call .render(<App />) on'),
+    D('.render(element)', 'Draws your app inside the root.', { element: 'Usually <App />.' }),
+    D('className', 'In JSX you write className="…" instead of class="…" to give an element a CSS class.'),
+    D('onClick', 'In JSX: onClick={…} runs a function when the element is clicked. Pass the function, don’t call it: onClick={handleClick}.'),
+    D('onChange', 'In JSX: onChange={…} runs when an input changes. The new text is in e.target.value.'),
+    D('key', 'When you make a list with .map, give each item a unique key={…} so React can keep track of them.'),
+    D('props', 'The values passed into a component, like <MemeText text="hi" />. Inside, read props.text, or write function MemeText({ text }).'),
+    D('URL.createObjectURL(file)', 'Makes a temporary web address for a file the user picked, so you can show it in an <img>.', { file: 'A file from an <input type="file">, like e.target.files[0].' })
+  ]);
+  ['useState', 'useEffect', 'useRef', 'useMemo'].forEach(function (k) { react['React.' + k] = react[k]; });
+  ['createRoot'].forEach(function (k) { react['ReactDOM.' + k] = react[k]; });
+
+  window.SPARK_DOCS = { kaplay: kaplay, react: react, js: js, py: py, three: three, matter: matter, confetti: confetti, anime: anime, p5extra: p5extra };
 })();

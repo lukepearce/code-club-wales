@@ -102,6 +102,8 @@ function saveSettings() {
 // window.SPARK_CDN is set only by the practice copy hosted as a Claude artifact; self-hosted servers use local files.
 var CDN = window.SPARK_CDN || null;
 var LIBS = [
+  { id: 'kaplay', name: 'KAPLAY', ver: '3001', file: 'vendor/libs/kaplay.js', size: '190 KB', desc: 'Make 2D games. Add objects built from components (sprite, pos, area, body), then react to keys and collisions.', detect: /\bkaplay\s*\(/ },
+  { id: 'react', name: 'React', ver: '19.3', file: 'vendor/libs/react.js', size: '430 KB', desc: 'Build apps from components. Write JSX in .jsx files and import between files, like a real React project.', detect: /from\s+["']react(-dom)?(\/client)?["']|\bReact\.|\buseState\s*\(/ },
   { id: 'p5', name: 'p5.js', ver: '1.11.3', file: 'vendor/libs/p5.min.js', cdn: 'p5@1.11.3/lib/p5.min.js', size: '1 MB', desc: 'Draw, animate and make games on a canvas. Use setup() and draw().', detect: /\bcreateCanvas\s*\(|\bfunction\s+draw\s*\(/ },
   { id: 'three', name: 'three.js', ver: 'r160', file: 'vendor/libs/three.min.js', cdn: 'three@0.160.0/build/three.min.js', size: '650 KB', desc: '3D shapes, cameras and lights. Use THREE.Scene().', detect: /\bTHREE\./ },
   { id: 'matter', name: 'Matter.js', ver: '0.20', file: 'vendor/libs/matter.min.js', cdn: 'matter-js@0.20.0/build/matter.min.js', size: '80 KB', desc: '2D physics: gravity, bouncing and crashing things. Use Matter.Engine.', detect: /\bMatter\./ },
@@ -109,6 +111,14 @@ var LIBS = [
   { id: 'anime', name: 'anime.js', ver: '3.2', file: 'vendor/libs/anime.min.js', cdn: 'animejs@3.2.2/lib/anime.min.js', size: '17 KB', desc: 'Smooth animations for anything on the page. Use anime({...}).', detect: /\banime\s*\(/ }
 ];
 var libCache = {};
+function usesReact() { return !!project && project.kind !== 'python' && project.libs.indexOf('react') >= 0; }
+function isJsx(name) { var e = ext(name); return e === 'jsx' || (usesReact() && (e === 'js' || e === 'mjs')); }
+var sucraseLoading = null;
+function ensureSucrase() {
+  if (window.sucrase) return Promise.resolve();
+  if (!sucraseLoading) sucraseLoading = loadScript('vendor/sucrase.min.js').catch(function (e) { sucraseLoading = null; throw e; });
+  return sucraseLoading;
+}
 function loadLib(id) {
   var lib = LIBS.filter(function (l) { return l.id === id; })[0];
   if (!lib) return Promise.resolve(null);
@@ -178,6 +188,15 @@ var STARTERS = {
     { name: 'index.html', content: '<!DOCTYPE html>\n<html>\n  <head>\n    <link rel="stylesheet" href="style.css">\n  </head>\n  <body>\n    <script src="sketch.js"></script>\n  </body>\n</html>\n' },
     { name: 'sketch.js', content: 'let x = 200;\nlet speed = 3;\n\nfunction setup() {\n  createCanvas(400, 400);\n}\n\nfunction draw() {\n  background(30, 30, 60);\n  fill(255, 120, 90);\n  noStroke();\n  circle(x, height / 2, 60);\n\n  x = x + speed;\n  if (x > width - 30 || x < 30) {\n    speed = -speed;\n  }\n}\n\nfunction mousePressed() {\n  console.log("You clicked at", mouseX, mouseY);\n}\n' },
     { name: 'style.css', content: 'body {\n  margin: 0;\n  display: flex;\n  justify-content: center;\n  align-items: center;\n  min-height: 100vh;\n  background: #111;\n}\n' }] },
+  react: { name: 'My React app', kind: 'web', libs: ['react'], files: [
+    { name: 'index.html', content: '<!DOCTYPE html>\n<html>\n  <head>\n    <title>My React app</title>\n    <link rel="stylesheet" href="style.css">\n  </head>\n  <body>\n    <div id="root"></div>\n    <script src="main.jsx"></script>\n  </body>\n</html>\n' },
+    { name: 'main.jsx', content: 'import { createRoot } from "react-dom/client";\nimport App from "./App.jsx";\n\n// Draw the App component inside <div id="root">\ncreateRoot(document.getElementById("root")).render(<App />);\n' },
+    { name: 'App.jsx', content: 'import { useState } from "react";\n\nexport default function App() {\n  const [count, setCount] = useState(0);\n\n  return (\n    <main>\n      <h1>Hello, React!</h1>\n      <button onClick={() => setCount(count + 1)}>\n        Clicked {count} times\n      </button>\n    </main>\n  );\n}\n' },
+    { name: 'style.css', content: 'body {\n  font-family: "Segoe UI", sans-serif;\n  background: #f4f1ff;\n  color: #222;\n  padding: 24px;\n}\n\nbutton {\n  font-size: 18px;\n  padding: 10px 20px;\n  border: none;\n  border-radius: 10px;\n  background: #6c4cff;\n  color: white;\n  cursor: pointer;\n}\n' }] },
+  kaplay: { name: 'My KAPLAY game', kind: 'web', libs: ['kaplay'], files: [
+    { name: 'index.html', content: '<!DOCTYPE html>\n<html>\n  <head>\n    <title>My game</title>\n    <link rel="stylesheet" href="style.css">\n  </head>\n  <body>\n    <script src="game.js"></script>\n  </body>\n</html>\n' },
+    { name: 'game.js', content: '// Start the game\nkaplay({ width: 640, height: 400, background: "#1e1e3c", letterbox: true });\nloadBean();\n\n// A game object is built from components\nconst bean = add([\n  sprite("bean"),\n  pos(320, 200),\n  anchor("center"),\n  area(),\n]);\n\n// Move with the arrow keys\nconst SPEED = 240;\nonKeyDown("left", () => bean.move(-SPEED, 0));\nonKeyDown("right", () => bean.move(SPEED, 0));\nonKeyDown("up", () => bean.move(0, -SPEED));\nonKeyDown("down", () => bean.move(0, SPEED));\n\nbean.onClick(() => debug.log("Hi!"));\n' },
+    { name: 'style.css', content: 'html, body {\n  margin: 0;\n  height: 100%;\n  background: #111;\n  overflow: hidden;\n}\n' }] },
   python: { name: 'My Python program', kind: 'python', libs: [], files: [
     { name: 'main.py', content: '# Your first Python program\nname = input("What\'s your name? ")\nprint("Hello, " + name + "!")\n\nfor i in range(1, 6):\n    print(i, "x 7 =", i * 7)\n' }] },
   turtle: { name: 'Turtle drawing', kind: 'python', libs: [], files: [
@@ -185,6 +204,8 @@ var STARTERS = {
 };
 var STARTER_CARDS = [
   { id: 'web', title: 'Web page', sub: 'HTML, CSS and JavaScript', art: '<svg class="art" viewBox="0 0 200 96" preserveAspectRatio="xMidYMid slice"><rect width="200" height="96" fill="var(--panel2)"/><rect x="40" y="16" width="120" height="70" rx="8" fill="var(--bg)" stroke="var(--line)"/><circle cx="52" cy="26" r="3" fill="var(--accent)"/><circle cx="62" cy="26" r="3" fill="var(--cursor)"/><circle cx="72" cy="26" r="3" fill="var(--run)"/><rect x="52" y="40" width="70" height="8" rx="4" fill="var(--t-kw)"/><rect x="52" y="54" width="96" height="6" rx="3" fill="var(--muted)" opacity=".5"/><rect x="52" y="66" width="44" height="12" rx="6" fill="var(--run)"/></svg>' },
+  { id: 'react', title: 'React app', sub: 'Components, JSX and state', art: '<svg class="art" viewBox="0 0 200 96" preserveAspectRatio="xMidYMid slice"><rect width="200" height="96" fill="#2a2150"/><rect x="28" y="14" width="144" height="68" rx="10" fill="#3b2f73"/><rect x="40" y="26" width="56" height="44" rx="8" fill="#6c4cff"/><rect x="104" y="26" width="56" height="20" rx="6" fill="#9b87ff"/><rect x="104" y="50" width="56" height="20" rx="6" fill="#c7bbff"/><text x="68" y="54" text-anchor="middle" font-family="Consolas,monospace" font-size="14" fill="#fff">&lt;/&gt;</text></svg>' },
+  { id: 'kaplay', title: 'KAPLAY game', sub: 'Make a 2D game', art: '<svg class="art" viewBox="0 0 200 96" preserveAspectRatio="xMidYMid slice"><rect width="200" height="96" fill="#1e1e3c"/><rect x="0" y="74" width="200" height="22" fill="#3c7a4e"/><rect x="130" y="50" width="18" height="24" rx="3" fill="#7ad08f"/><rect x="164" y="40" width="18" height="34" rx="3" fill="#7ad08f"/><ellipse cx="60" cy="46" rx="18" ry="16" fill="#ffd166"/><circle cx="54" cy="42" r="3" fill="#1e1e3c"/><circle cx="66" cy="42" r="3" fill="#1e1e3c"/><path d="M53 52q7 6 14 0" stroke="#1e1e3c" stroke-width="2.5" fill="none" stroke-linecap="round"/><path d="M40 70q20-14 40 0" stroke="#ffd166" stroke-width="2" fill="none" stroke-dasharray="3 4" opacity=".6"/></svg>' },
   { id: 'p5', title: 'p5.js sketch', sub: 'Drawing, animation and games', art: '<svg class="art" viewBox="0 0 200 96" preserveAspectRatio="xMidYMid slice"><rect width="200" height="96" fill="#1e1e3c"/><circle cx="70" cy="50" r="26" fill="#ff785a"/><circle cx="120" cy="38" r="16" fill="#ffd166" opacity=".9"/><circle cx="150" cy="64" r="11" fill="#7cc7ff"/><circle cx="42" cy="74" r="6" fill="#9be37a"/></svg>' },
   { id: 'python', title: 'Python', sub: 'Print, input, loops', art: '<svg class="art" viewBox="0 0 200 96" preserveAspectRatio="xMidYMid slice"><rect width="200" height="96" fill="var(--bg)"/><text x="24" y="42" font-family="Consolas,monospace" font-size="18" fill="var(--t-builtin)">print(<tspan fill="var(--t-str)">"hi!"</tspan>)</text><text x="24" y="70" font-family="Consolas,monospace" font-size="16" fill="var(--muted)">&gt;&gt;&gt; hi!</text></svg>' },
   { id: 'turtle', title: 'Python turtle', sub: 'Draw with code', art: '<svg class="art" viewBox="0 0 200 96" preserveAspectRatio="xMidYMid slice"><rect width="200" height="96" fill="#ffffff"/><g fill="none" stroke-width="2"><path d="M100 10 112 40 146 40 118 58 128 88 100 70 72 88 82 58 54 40 88 40z" stroke="#e2553a"/><path d="M100 22 108 42 130 42 112 54 118 74 100 62 82 74 88 54 70 42 92 42z" stroke="#1f9d5a"/></g></svg>' }
@@ -242,6 +263,7 @@ function renderHome() {
   $('#starters').innerHTML = STARTER_CARDS.map(function (c) {
     return '<button class="card" data-starter="' + c.id + '">' + c.art + '<span class="txt"><b>' + esc(c.title) + '</b><small>' + esc(c.sub) + '</small></span></button>';
   }).join('');
+  renderTutorials();
   var list = $('#projectList');
   list.innerHTML = '<div class="empty">Loading…</div>';
   store().list().then(function (items) {
@@ -250,7 +272,7 @@ function renderHome() {
     if (!items.length && !(server && !token)) html += '<div class="empty" style="grid-column:1/-1">No projects yet. Pick one of the starters above.</div>';
     html += items.map(function (p) {
       return '<div class="prow"><button class="open" data-open="' + esc(p.id) + '"><b>' + esc(p.name) + '</b><small>' + ago(p.updated) + (p.shareId ? ' · shared' : '') + '</small></button>' +
-        '<span class="pill">' + (p.kind === 'python' ? 'Python' : (p.libs && p.libs.indexOf('p5') >= 0 ? 'p5.js' : 'Web')) + '</span>' +
+        '<span class="pill">' + (p.lesson ? 'Tutorial' : p.kind === 'python' ? 'Python' : (p.libs && p.libs.indexOf('react') >= 0 ? 'React' : p.libs && p.libs.indexOf('kaplay') >= 0 ? 'KAPLAY' : p.libs && p.libs.indexOf('p5') >= 0 ? 'p5.js' : 'Web')) + '</span>' +
         '<button class="icon" title="Delete" data-del="' + esc(p.id) + '" data-name="' + esc(p.name) + '">✕</button></div>';
     }).join('');
     list.innerHTML = html;
@@ -262,6 +284,7 @@ function renderHome() {
 $('#home').addEventListener('click', function (e) {
   var t;
   if ((t = e.target.closest('[data-starter]'))) return newFromStarter(t.dataset.starter);
+  if ((t = e.target.closest('[data-lesson]'))) return startLesson(t.dataset.lesson);
   if ((t = e.target.closest('[data-open]'))) return openProject(t.dataset.open);
   if ((t = e.target.closest('[data-del]'))) {
     var id = t.dataset.del;
@@ -285,9 +308,10 @@ function openProject(id) {
 
 // ---------------------------------------------------------------- editor
 function modeFor(name) {
+  if (isJsx(name)) return 'jsx';
   return { html: 'htmlmixed', htm: 'htmlmixed', css: 'css', js: 'javascript', mjs: 'javascript', json: { name: 'javascript', json: true }, py: 'python', svg: 'xml', xml: 'xml' }[ext(name)] || 'text/plain';
 }
-var DOT = { html: '#ff7a59', htm: '#ff7a59', css: '#5ac8fa', js: '#ffd166', py: '#4ade80', json: '#c9b6ff', txt: '#a49fbf', md: '#a49fbf' };
+var DOT = { html: '#ff7a59', htm: '#ff7a59', css: '#5ac8fa', js: '#ffd166', jsx: '#9b87ff', py: '#4ade80', json: '#c9b6ff', txt: '#a49fbf', md: '#a49fbf' };
 function initEditor() {
   cm = CodeMirror($('#editorHost'), {
     theme: 'spark', lineNumbers: true, gutters: ['CodeMirror-lint-markers', 'CodeMirror-linenumbers'], autoCloseBrackets: true, autoCloseTags: true, matchBrackets: true, styleActiveLine: true,
@@ -334,6 +358,7 @@ function openLoaded(p, opts) {
   sys(py ? 'Press Run to start your Python program.' : 'console.log messages show up here.');
   openFile(first ? first.name : null);
   renderLibsOn();
+  renderLesson();
   if (project.libs.indexOf('p5') >= 0) loadP5Docs();
 }
 function renderFiles() {
@@ -368,7 +393,7 @@ function openFile(name) {
     var py = ext(name) === 'py';
     cm.setOption('indentUnit', py ? 4 : 2); cm.setOption('tabSize', py ? 4 : 2);
     cm.setOption('readOnly', readOnly);
-    var lintable = /^(js|mjs|py|css|html|htm)$/.test(ext(name));
+    var lintable = /^(js|jsx|mjs|py|css|html|htm)$/.test(ext(name));
     cm.setOption('lint', lintable ? { getAnnotations: lintFor(name), delay: 450 } : false);
     if (py && !(window.Sk && Sk.compile)) ensureSkulpt(true).then(function () { if (current === name && cm.performLint) cm.performLint(); }).catch(function () {});
     setTimeout(function () { cm.refresh(); if (!readOnly) cm.focus(); }, 0);
@@ -577,6 +602,11 @@ function bracketCheck(text, lang) {
   return null;
 }
 var JS_FRIENDLY = [
+  [/^Expected corresponding JSX closing tag for <(.+)>/, 'This tag doesn’t match. The <$1> above needs a matching </$1>.'],
+  [/^Unterminated JSX contents/, 'A JSX tag is never closed. Check every <tag> has a </tag>, or ends with />.'],
+  [/^Adjacent JSX elements must be wrapped/, 'A component can only give back one outer element. Wrap these in <div>…</div> or <>…</>.'],
+  [/^JSX attributes must only be assigned a non-empty expression/, 'Something is missing inside the { } here.'],
+  [/^'import' and 'export' may appear only with 'sourceType: module'/, 'import and export only work in React projects. Turn on React in Libraries, or remove this line.'],
   [/^Unexpected token/, 'Something here doesn’t make sense to JavaScript. Look for a missing comma, bracket, quote or + sign just before this spot.'],
   [/^Unterminated string/, 'This text is missing its closing quote mark.'],
   [/^Unterminated template/, 'This `text` is missing its closing ` backtick.'],
@@ -587,14 +617,15 @@ var JS_FRIENDLY = [
   [/^Unexpected character/, 'There’s a character JavaScript doesn’t understand here. Check for odd quote marks pasted from somewhere else.'],
   [/^Invalid or unexpected token|^Unexpected string/, 'Something is missing before this text. Maybe a comma or + sign?']
 ];
-function jsCheck(text) {
-  var b = bracketCheck(text, 'js'); if (b) return b;
+function jsCheck(text, jsx) {
+  if (!jsx) { var b = bracketCheck(text, 'js'); if (b) return b; }
   if (!window.acorn) return null;
-  try { acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'script', allowAwaitOutsideFunction: true, allowHashBang: true }); return null; }
+  var parser = jsx && window.acornJsxParser ? window.acornJsxParser : acorn.Parser;
+  try { parser.parse(text, { ecmaVersion: 'latest', sourceType: usesReact() ? 'module' : 'script', allowAwaitOutsideFunction: true, allowHashBang: true }); return null; }
   catch (e) {
     var raw = String(e.message).replace(/\s*\(\d+:\d+\)$/, '');
     var msg = raw;
-    for (var k = 0; k < JS_FRIENDLY.length; k++) { var m = JS_FRIENDLY[k][0].exec(raw); if (m) { msg = JS_FRIENDLY[k][1].replace('$1', m[1] || ''); break; } }
+    for (var k = 0; k < JS_FRIENDLY.length; k++) { var m = JS_FRIENDLY[k][0].exec(raw); if (m) { msg = JS_FRIENDLY[k][1].replace(/\$1/g, m[1] || ''); break; } }
     var l = e.loc ? e.loc.line - 1 : 0, ch = e.loc ? e.loc.column : 0;
     return { from: { line: l, ch: ch }, to: { line: l, ch: ch + 1 }, message: msg + (msg !== raw ? ' (' + raw + ')' : '') };
   }
@@ -654,7 +685,7 @@ function htmlCheck(text) {
 function checkFile(f) {
   if (f.type === 'image') return null;
   var e = ext(f.name);
-  if (e === 'js' || e === 'mjs') return jsCheck(f.content);
+  if (e === 'js' || e === 'mjs' || e === 'jsx') return jsCheck(f.content, isJsx(f.name));
   if (e === 'py') return pyCheck(f.content, f.name);
   if (e === 'html' || e === 'htm') return htmlCheck(f.content);
   if (e === 'css') return bracketCheck(f.content.replace(/url\([^)]*\)/g, function (s) { return s.replace(/[^\n]/g, ' '); }), 'css');
@@ -762,6 +793,48 @@ function bridge(RID) {
   });
 }
 
+// React projects: every .js/.jsx file is a module. Sucrase turns JSX and import/export into plain
+// JavaScript with require(), and a tiny loader in the preview links the files together.
+function moduleLoader(assets) {
+  var defs = {}, cache = {};
+  var ext = { 'react': 'React', 'react-dom': 'ReactDOM', 'react-dom/client': 'ReactDOM', 'kaplay': 'kaplay' };
+  window.__spark_define = function (name, fn) { defs[name] = fn; };
+  function resolve(req) {
+    var n = req.replace(/^\.?\//, '');
+    var tries = [n, n + '.jsx', n + '.js', n + '/index.jsx', n + '/index.js'];
+    for (var i = 0; i < tries.length; i++) if (defs[tries[i]] || assets[tries[i]]) return tries[i];
+    return null;
+  }
+  window.__spark_require = function require(req) {
+    if (/^data:/.test(req)) return { __esModule: true, 'default': req }; // an image that was already swapped for its data
+    if (ext[req]) {
+      var g = window[ext[req]];
+      if (!g) throw new Error('"' + req + '" isn’t switched on. Turn it on in Libraries.');
+      return g;
+    }
+    var name = resolve(req);
+    if (!name) throw new Error('Can’t find "' + req + '". Check the file name. Capital letters matter! You can import other files with "./Name.jsx", or the libraries react and react-dom/client.');
+    if (cache[name]) return cache[name].exports;
+    var a = assets[name];
+    if (a) {
+      if (a.css !== undefined) { var st = document.createElement('style'); st.setAttribute('data-file', name); st.textContent = a.css; document.head.appendChild(st); cache[name] = { exports: {} }; }
+      else cache[name] = { exports: { __esModule: true, 'default': a.url } };
+      return cache[name].exports;
+    }
+    var module = { exports: {} }; cache[name] = module;
+    defs[name].call(window, require, module, module.exports);
+    return module.exports;
+  };
+}
+function compileModule(f) {
+  try {
+    return window.sucrase.transform(f.content, { transforms: ['jsx', 'imports'], jsxRuntime: 'classic', production: true, filePath: f.name }).code;
+  } catch (e) {
+    var line = e.loc ? e.loc.line : 0;
+    return 'throw new SyntaxError(' + JSON.stringify(String(e.message).replace(/\s*\(\d+:\d+\)$/, '') + (line ? ' (' + f.name + ' line ' + line + ')' : '')) + ');';
+  }
+}
+
 function buildDoc(entry, libs, rid) {
   var map = {}; project.files.forEach(function (f) { map[f.name] = f; });
   var images = project.files.filter(function (f) { return f.type === 'image'; });
@@ -778,21 +851,35 @@ function buildDoc(entry, libs, rid) {
   if (map[entry] && map[entry].type !== 'image') html = map[entry].content;
   else {
     html = '<!DOCTYPE html>\n<html><head>' + project.files.filter(function (f) { return ext(f.name) === 'css'; }).map(function (f) { return '<link rel="stylesheet" href="' + f.name + '">'; }).join('') +
-      '</head><body>' + project.files.filter(function (f) { return ext(f.name) === 'js'; }).map(function (f) { return '<script src="' + f.name + '"></script>'; }).join('') + '</body></html>';
+      '</head><body>' + (usesReact() ? '<div id="root"></div>' : '') + project.files.filter(function (f) { return usesReact() ? /^main\.jsx?$/.test(f.name) : ext(f.name) === 'js'; }).map(function (f) { return '<script src="' + f.name + '"></script>'; }).join('') + '</body></html>';
   }
   html = html.replace(/<link\b[^>]*>/gi, function (tag) {
     var m = /href\s*=\s*["']?([^"'\s>]+)/i.exec(tag);
     if (m && /stylesheet/i.test(tag)) { var n = m[1].replace(/^\.\//, ''); if (map[n]) return '<style data-file="' + esc(n) + '">\n' + sub(map[n].content).replace(/<\/style/gi, '<\\/style') + '\n</style>'; }
     return tag;
   });
+  var react = usesReact();
   html = html.replace(/<script\b([^>]*?)\bsrc\s*=\s*["']?([^"'\s>]+)["']?([^>]*)>\s*<\/script\s*>/gi, function (all, a, src, b) {
     var n = src.replace(/^\.\//, '');
+    if (react && map[n] && /^(jsx?|mjs)$/.test(ext(n))) return '<script>__spark_require(' + JSON.stringify(n) + ');\n//# sourceURL=start-' + n + '\n</script>';
     if (map[n] && map[n].type !== 'image') return '<script' + a + b + '>' + safeScript(sub(map[n].content)) + '\n//# sourceURL=' + n + '\n</script>';
     return all;
   });
   html = sub(html);
   var head = '<script>(' + bridge.toString() + ')(' + rid + ');\n//# sourceURL=spark-console.js\n</script>' +
     libs.map(function (l) { return l.src ? '<script src="' + esc(l.src) + '"></script>' : '<script>' + safeScript(l.text) + '\n//# sourceURL=' + l.id + '.lib.js\n</script>'; }).join('');
+  if (react) {
+    var assets = {};
+    project.files.forEach(function (f) {
+      if (f.type === 'image') assets[f.name] = { url: f.content };
+      else if (ext(f.name) === 'css') assets[f.name] = { css: sub(f.content) };
+    });
+    head += '<script>(' + moduleLoader.toString() + ')(' + JSON.stringify(assets).replace(/<\//g, '<\\/') + ');\n//# sourceURL=spark-modules.js\n</script>' +
+      project.files.filter(function (f) { return f.type !== 'image' && /^(jsx?|mjs)$/.test(ext(f.name)); }).map(function (f) {
+        // keep the code on the wrapper's first line so error line numbers match the file
+        return '<script>__spark_define(' + JSON.stringify(f.name) + ', function (require, module, exports) {' + safeScript(sub(compileModule(f))) + '\n});\n//# sourceURL=' + f.name + '\n</script>';
+      }).join('');
+  }
   var m;
   if ((m = /<head\b[^>]*>/i.exec(html))) return html.slice(0, m.index + m[0].length) + head + html.slice(m.index + m[0].length);
   if ((m = /<html\b[^>]*>/i.exec(html))) return html.slice(0, m.index + m[0].length) + '<head>' + head + '</head>' + html.slice(m.index + m[0].length);
@@ -801,7 +888,7 @@ function buildDoc(entry, libs, rid) {
 }
 
 function libHints() {
-  var code = project.files.filter(function (f) { return /\.(js|html)$/.test(f.name); }).map(function (f) { return f.content; }).join('\n');
+  var code = project.files.filter(function (f) { return /\.(jsx?|html)$/.test(f.name); }).map(function (f) { return f.content; }).join('\n');
   LIBS.forEach(function (l) {
     if (project.libs.indexOf(l.id) < 0 && l.detect.test(code)) {
       sys('This looks like ' + l.name + ' code, but ' + l.name + ' is turned off.', { button: { label: 'Turn on ' + l.name, onClick: function () { project.libs.push(l.id); markDirty(); renderLibsOn(); run(); } } });
@@ -814,10 +901,11 @@ function runWeb(entry) {
   var rid = ++runId; running = true;
   clearLog();
   var slow = CDN ? [] : project.libs.filter(function (id) { return !libCache[id]; });
-  syntaxBad = precheck(project.files.filter(function (f) { return /\.(js|css|html?)$/.test(f.name); }));
+  syntaxBad = precheck(project.files.filter(function (f) { return /\.(jsx?|mjs|css|html?)$/.test(f.name); }));
   if (slow.length) sys('Loading ' + slow.map(function (id) { return LIBS.filter(function (l) { return l.id === id; })[0].name; }).join(', ') + '… (first time only)');
-  Promise.all(project.libs.map(loadLib)).then(function (libs) {
+  Promise.all(project.libs.map(loadLib).concat(usesReact() ? [ensureSucrase()] : [])).then(function (libs) {
     if (rid !== runId) return;
+    libs = libs.slice(0, project.libs.length);
     libHints();
     var docHtml = buildDoc(entry, libs.filter(Boolean), rid);
     var st = $('#stage');
@@ -836,7 +924,7 @@ function runWeb(entry) {
 function locate(extra) {
   if (!extra) return null;
   var names = project.files.map(function (f) { return f.name; });
-  var re = /([A-Za-z0-9_\-. ]+\.(?:js|html)):(\d+)(?::\d+)?/g, m;
+  var re = /([A-Za-z0-9_\-. ]+\.(?:jsx?|mjs|html)):(\d+)(?::\d+)?/g, m;
   var stack = extra.stack || '';
   while ((m = re.exec(stack))) { var n = m[1].trim().split('/').pop(); if (names.indexOf(n) >= 0) return { file: n, line: +m[2] }; }
   if (extra.file) { var b = String(extra.file).split('/').pop(); if (names.indexOf(b) >= 0) return { file: b, line: extra.line }; }
@@ -1025,14 +1113,14 @@ function loadP5Docs() {
   }
   return p5DocsLoading;
 }
-var DOC_LABEL = { js: 'JavaScript', py: 'Python', three: 'three.js', matter: 'Matter.js', confetti: 'Confetti', anime: 'anime.js', p5: 'p5.js' };
+var DOC_LABEL = { kaplay: 'KAPLAY', react: 'React', js: 'JavaScript', py: 'Python', three: 'three.js', matter: 'Matter.js', confetti: 'Confetti', anime: 'anime.js', p5: 'p5.js' };
 function docSets() {
   var D = window.SPARK_DOCS || {}, sets = [];
   if (!project) return sets;
   if (project.kind === 'python') return D.py ? [{ id: 'py', map: D.py }] : [];
   if (D.js) sets.push({ id: 'js', map: D.js });
   if (project.libs.indexOf('p5') >= 0) { if (p5Docs) sets.push({ id: 'p5', map: p5Docs }); else loadP5Docs(); }
-  ['three', 'matter', 'confetti', 'anime'].forEach(function (id) { if (project.libs.indexOf(id) >= 0 && D[id]) sets.push({ id: id, map: D[id] }); });
+  ['kaplay', 'react', 'three', 'matter', 'confetti', 'anime'].forEach(function (id) { if (project.libs.indexOf(id) >= 0 && D[id]) sets.push({ id: id, map: D[id] }); });
   return sets; // later sets win
 }
 function suffixIndex(map) {
@@ -1151,7 +1239,115 @@ function applyPanels() {
 }
 function setConsoleHidden(on) { settings.hideConsole = on; applyPanels(); saveSettings(); }
 $('#filesToggle').onclick = function () { settings.hideFiles = !settings.hideFiles; applyPanels(); saveSettings(); };
+$('#sideCollapse').onclick = function () { settings.hideFiles = true; applyPanels(); saveSettings(); };
 $('#consoleToggle').onclick = function () { setConsoleHidden(!settings.hideConsole); };
+
+// ---------------------------------------------------------------- tutorials (lesson panel)
+function lessonById(id) { return (window.SPARK_LESSONS || []).filter(function (l) { return l.id === id; })[0] || null; }
+function startLesson(id) {
+  var l = lessonById(id); if (!l) return;
+  var p = JSON.parse(JSON.stringify(l.project));
+  p.files.forEach(function (f) { if (!f.type) f.type = 'text'; });
+  p.lesson = { id: l.id, step: 0, done: [] };
+  store().create(p).then(function (np) { if (!np.lesson) np.lesson = p.lesson; openLoaded(np); }).catch(function (e) { toast(e.message); });
+}
+function stripComments(code, name) {
+  var e = ext(name);
+  if (e === 'py') return code.replace(/#.*$/gm, '');
+  if (e === 'html' || e === 'htm') return code.replace(/<!--[\s\S]*?-->/g, '');
+  return code.replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:"'\\])\/\/.*$/gm, '$1');
+}
+function lessonApi() {
+  return {
+    has: function (n) { return !!fileByName(n); },
+    code: function (n) { var f = fileByName(n); return f && f.type !== 'image' ? stripComments(f.content, n) : ''; }
+  };
+}
+function highlight(text, file, pre) {
+  // "+ " at the start of a line marks it as new
+  var lines = text.split('\n'), isNew = [];
+  var clean = lines.map(function (l, i) { isNew[i] = /^\+ ?/.test(l); return l.replace(/^\+ ?/, ''); }).join('\n');
+  var row = 0, lineEl = null;
+  function newLine() { lineEl = document.createElement('span'); lineEl.className = 'ls-line' + (isNew[row] ? ' ls-new' : ''); pre.appendChild(lineEl); }
+  newLine();
+  var put = function (tok, style) {
+    if (tok === '\n') { row++; newLine(); return; }
+    var n = style ? document.createElement('span') : document.createTextNode(tok);
+    if (style) { n.className = 'cm-' + style.replace(/ +/g, ' cm-'); n.textContent = tok; }
+    lineEl.appendChild(n);
+  };
+  if (CodeMirror.runMode) CodeMirror.runMode(clean, modeFor(file), put);
+  else clean.split('\n').forEach(function (l, i) { if (i) put('\n'); put(l, null); });
+  return clean;
+}
+function renderLesson() {
+  var panel = $('#lessonPanel');
+  var on = !!(project && project.lesson && lessonById(project.lesson.id));
+  $('#ide').classList.toggle('has-lesson', on);
+  $('#sideTabs').hidden = !on;
+  if (!on) { panel.hidden = true; $('#filesBox').hidden = false; return; }
+  var tab = project.lesson.tab || 'lesson';
+  $$('#sideTabs [data-tab]').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === tab); b.setAttribute('aria-selected', String(b.dataset.tab === tab)); });
+  panel.hidden = tab !== 'lesson'; $('#filesBox').hidden = tab === 'lesson';
+  var L = lessonById(project.lesson.id), i = Math.max(0, Math.min(L.steps.length - 1, project.lesson.step || 0)), st = L.steps[i];
+  var done = project.lesson.done || [];
+  var last = i === L.steps.length - 1;
+  panel.innerHTML =
+    '<div class="ls-head"><span class="ls-title">' + esc(L.title) + '</span><span class="ls-count">Step ' + (i + 1) + ' of ' + L.steps.length + '</span></div>' +
+    '<div class="ls-bar" aria-hidden="true"><i style="width:' + Math.round(((i + (done.indexOf(i) >= 0 ? 1 : 0)) / L.steps.length) * 100) + '%"></i></div>' +
+    '<div class="ls-body" id="lsBody"><h3>' + (done.indexOf(i) >= 0 ? '<span class="ls-tick" aria-label="done">✓</span> ' : '') + esc(st.title) + '</h3>' + st.intro +
+    '<div id="lsCode"></div>' + (st.outro || '') + '<div class="ls-result" id="lsResult" role="status"></div></div>' +
+    '<div class="ls-nav"><button class="btn ghost" data-ls="back"' + (i === 0 ? ' disabled' : '') + '>Back</button>' +
+    (last ? '' : '<button class="btn ' + (done.indexOf(i) >= 0 ? 'ghost' : 'primary') + '" data-ls="check">Check my step</button>') +
+    (last ? '<button class="btn ghost" data-ls="restart">Back to step 1</button>' : '<button class="btn ' + (done.indexOf(i) >= 0 ? 'primary' : 'ghost') + '" data-ls="next">Next</button>') + '</div>';
+  var box = $('#lsCode');
+  (st.code || []).forEach(function (c) {
+    var wrap = document.createElement('div'); wrap.className = 'ls-code';
+    var head = document.createElement('div'); head.className = 'ls-code-head';
+    var label = document.createElement('button'); label.className = 'ls-file'; label.textContent = c.file; label.title = 'Open ' + c.file;
+    label.onclick = function () { if (fileByName(c.file)) { openFile(c.file); if (window.innerWidth < 900) cm.focus(); } else toast('Make a file called ' + c.file + ' first, with the + button in Files.'); };
+    var copy = document.createElement('button'); copy.className = 'icon wide'; copy.textContent = 'Copy';
+    head.appendChild(label); head.appendChild(copy);
+    var pre = document.createElement('pre'); pre.className = 'cm-s-spark';
+    var plain = highlight(c.text, c.file, pre);
+    copy.onclick = function () { copyText(plain); };
+    wrap.appendChild(head); wrap.appendChild(pre); box.appendChild(wrap);
+  });
+}
+function setLessonStep(i) { project.lesson.step = i; markDirty(); renderLesson(); var b = $('#lsBody'); if (b) b.scrollTop = 0; }
+$('#sideTabs').addEventListener('click', function (e) {
+  var b = e.target.closest('[data-tab]'); if (!b || !project || !project.lesson) return;
+  project.lesson.tab = b.dataset.tab; renderLesson();
+});
+$('#lessonPanel').addEventListener('click', function (e) {
+  var b = e.target.closest('[data-ls]'); if (!b || !project || !project.lesson) return;
+  var L = lessonById(project.lesson.id), i = project.lesson.step || 0, act = b.dataset.ls;
+  if (act === 'back') return setLessonStep(Math.max(0, i - 1));
+  if (act === 'next') return setLessonStep(Math.min(L.steps.length - 1, i + 1));
+  if (act === 'restart') return setLessonStep(0);
+  if (act === 'check') {
+    var res = $('#lsResult');
+    // mistakes first: a step can't pass with a red underline
+    var bad = null;
+    project.files.some(function (f) { var r = checkFile(f); if (r) { bad = { f: f.name, r: r }; return true; } return false; });
+    var out = bad ? 'There’s a mistake in ' + bad.f + ' on line ' + (bad.r.from.line + 1) + ': ' + bad.r.message : L.steps[i].check(lessonApi());
+    if (out === true) {
+      project.lesson.done = (project.lesson.done || []).filter(function (x) { return x !== i; }).concat([i]);
+      markDirty(); renderLesson();
+      res = $('#lsResult'); res.className = 'ls-result ok';
+      res.textContent = ['Nice work!', 'Brilliant!', 'Spot on!', 'You got it!', 'Sorted!'][i % 5] + ' Press Next when you’re ready.';
+      run();
+    } else {
+      res.className = 'ls-result hint'; res.textContent = 'Nearly! ' + out;
+    }
+  }
+});
+function renderTutorials() {
+  var list = window.SPARK_LESSONS || [];
+  $('#tutorials').innerHTML = list.map(function (l) {
+    return '<button class="card" data-lesson="' + esc(l.id) + '">' + l.art + '<span class="txt"><b>' + esc(l.title) + '</b><small>' + esc(l.sub) + '</small><small class="lvl">' + l.steps.length + ' steps · ' + esc(l.level) + '</small></span></button>';
+  }).join('');
+}
 
 // ---------------------------------------------------------------- libraries dialog
 function renderLibsOn() {
@@ -1229,7 +1425,7 @@ $('#moreMenu').addEventListener('click', function (e) {
   if (act === 'newtab') toggleFull();
 });
 function exportProject() {
-  var data = JSON.stringify({ spark: 1, name: project.name, kind: project.kind, libs: project.libs, files: project.files });
+  var data = JSON.stringify({ spark: 1, name: project.name, kind: project.kind, libs: project.libs, files: project.files, lesson: project.lesson || undefined });
   var fname = (project.name.replace(/[^A-Za-z0-9 _\-]/g, '').trim() || 'project') + '.spark.json';
   var m = modal('Save project to a file', '<p>Download this file and keep it on a USB stick or in your email. Use <b>Import a project file</b> on the home page to open it again.</p>' +
     '<p><button class="btn primary" id="dlBtn">Download ' + esc(fname) + '</button></p><p>If the download doesn’t work, copy this text and paste it into a document instead:</p>' +
@@ -1255,7 +1451,7 @@ $('#importBtn').onclick = function () {
         try {
           var p = JSON.parse(txt);
           if (!p || !Array.isArray(p.files) || !p.files.length) throw new Error();
-          store().create({ name: String(p.name || 'Imported project'), kind: p.kind === 'python' ? 'python' : 'web', libs: Array.isArray(p.libs) ? p.libs : [], files: p.files })
+          store().create({ name: String(p.name || 'Imported project'), kind: p.kind === 'python' ? 'python' : 'web', libs: Array.isArray(p.libs) ? p.libs : [], files: p.files, lesson: p.lesson && lessonById(p.lesson.id) ? p.lesson : undefined })
             .then(function (np) { close(); openLoaded(np); toast('Imported'); }).catch(function (e) { $('#impErr').textContent = e.message; });
         } catch (e) { $('#impErr').textContent = 'That doesn’t look like a project file.'; }
       };
