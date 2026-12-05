@@ -334,6 +334,7 @@ function openLoaded(p, opts) {
   sys(py ? 'Press Run to start your Python program.' : 'console.log messages show up here.');
   openFile(first ? first.name : null);
   renderLibsOn();
+  if (project.libs.indexOf('p5') >= 0) loadP5Docs();
 }
 function renderFiles() {
   var ul = $('#fileList');
@@ -457,6 +458,7 @@ window.addEventListener('beforeunload', function (e) { if (dirty) { saveNow(); e
 var logEl = $('#log');
 var pending = [], flushQueued = false, lastLine = null;
 function addLine(cls, text, extra) {
+  if (cls === 'error' && settings.hideConsole) { hiddenErrors++; applyPanels(); }
   pending.push({ cls: cls, text: String(text), extra: extra });
   if (!flushQueued) { flushQueued = true; requestAnimationFrame(flushLog); }
 }
@@ -685,7 +687,7 @@ function resetStage(msg) {
   st.className = 'stage' + (py ? ' py' : '');
   $('#outTitle').textContent = py ? 'Drawing' : 'Preview';
   $('#stageEmpty').hidden = false;
-  $('#stageEmpty').innerHTML = msg || (py ? 'Your turtle drawings appear here.<br>Text output goes in the console below.' : 'Press <b>Run</b> to see your code go.');
+  $('#stageEmpty').innerHTML = '<span>' + (msg || (py ? 'Your turtle drawings appear here.<br>Text output goes in the console below.' : 'Press <b>Run</b> to see your code go.')) + '</span>';
 }
 function stopRun() {
   runId++;
@@ -907,6 +909,7 @@ function pyInput(prompt) {
 }
 function runPython() {
   var rid = ++runId;
+  if (settings.hideConsole) setConsoleHidden(false);
   pyStop = true; // stop any older run at its next step
   clearLog();
   var py = project.files.filter(function (f) { return ext(f.name) === 'py'; });
@@ -1012,6 +1015,144 @@ $('#popoutBtn').onclick = toggleFull;
   });
 })();
 
+// ---------------------------------------------------------------- hover help for library functions
+var p5Docs = null, p5DocsLoading = null;
+function loadP5Docs() {
+  if (!p5DocsLoading) {
+    p5DocsLoading = fetch('vendor/docs/p5.json').then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) { p5Docs = Object.assign(d, (window.SPARK_DOCS || {}).p5extra || {}); })
+      .catch(function () { p5DocsLoading = null; });
+  }
+  return p5DocsLoading;
+}
+var DOC_LABEL = { js: 'JavaScript', py: 'Python', three: 'three.js', matter: 'Matter.js', confetti: 'Confetti', anime: 'anime.js', p5: 'p5.js' };
+function docSets() {
+  var D = window.SPARK_DOCS || {}, sets = [];
+  if (!project) return sets;
+  if (project.kind === 'python') return D.py ? [{ id: 'py', map: D.py }] : [];
+  if (D.js) sets.push({ id: 'js', map: D.js });
+  if (project.libs.indexOf('p5') >= 0) { if (p5Docs) sets.push({ id: 'p5', map: p5Docs }); else loadP5Docs(); }
+  ['three', 'matter', 'confetti', 'anime'].forEach(function (id) { if (project.libs.indexOf(id) >= 0 && D[id]) sets.push({ id: id, map: D[id] }); });
+  return sets; // later sets win
+}
+function suffixIndex(map) {
+  if (map.__suffix) return map.__suffix;
+  var idx = {};
+  Object.keys(map).forEach(function (k) {
+    var parts = k.split('.');
+    for (var i = 1; i < parts.length - 1; i++) { var s = parts.slice(i).join('.'); if (!(s in idx)) idx[s] = k; }
+  });
+  try { Object.defineProperty(map, '__suffix', { value: idx }); } catch (e) {}
+  return idx;
+}
+function lookupDoc(chain) {
+  var sets = docSets();
+  function find(key) {
+    for (var i = sets.length - 1; i >= 0; i--) {
+      var m = sets[i].map;
+      if (Object.prototype.hasOwnProperty.call(m, key)) return { name: key, e: m[key], src: sets[i].id };
+      var alias = suffixIndex(m)[key];
+      if (alias) return { name: alias, e: m[alias], src: sets[i].id };
+    }
+    return null;
+  }
+  var r;
+  for (var i = 0; i < chain.length - 1; i++) if ((r = find(chain.slice(i).join('.')))) return r;
+  var last = chain[chain.length - 1];
+  if (chain.length > 1) return find('.' + last);
+  return find(last) || (project.kind === 'python' ? find('.' + last) : null);
+}
+function sigText(name, sig) {
+  var n = name.replace(/^\./, '');
+  return n + '(' + sig.p.map(function (p) { return p.o ? '[' + p.n + ']' : p.n; }).join(', ') + ')';
+}
+function docHtml(hit) {
+  var e = hit.e, h = '';
+  if (e.k === 'f') {
+    var s0 = e.sigs[0];
+    h += '<div class="dt-sig">' + esc(sigText(hit.name, s0)) + '</div>';
+    if (e.d) h += '<div class="dt-desc">' + esc(e.d) + '</div>';
+    if (s0.p.length) {
+      h += '<ul class="dt-params">' + s0.p.map(function (p) {
+        var meta = [p.t, p.o ? 'optional' : ''].filter(Boolean).join(', ');
+        return '<li><code>' + esc(p.n) + '</code>' + (meta ? ' <span class="dt-meta">' + esc(meta) + '</span>' : '') + (p.d ? ' – ' + esc(p.d) : '') + '</li>';
+      }).join('') + '</ul>';
+    }
+    if (e.sigs.length > 1) h += '<div class="dt-also">Also: ' + e.sigs.slice(1).map(function (s) { return '<code>' + esc(sigText(hit.name, s)) + '</code>'; }).join(' · ') + '</div>';
+    if (s0.r && (s0.r.d || s0.r.t)) h += '<div class="dt-ret">Gives back: ' + esc([s0.r.t, s0.r.d].filter(Boolean).join(' – ')) + '</div>';
+  } else {
+    h += '<div class="dt-sig">' + esc(hit.name.replace(/^\./, '')) + (e.t ? ' <span class="dt-meta">' + esc(e.t) + '</span>' : '') + '</div>';
+    if (e.d) h += '<div class="dt-desc">' + esc(e.d) + '</div>';
+  }
+  return h + '<div class="dt-src">' + esc(DOC_LABEL[hit.src] || '') + '</div>';
+}
+var docTip = null, docTimer = null, docKey = '';
+function hideDocTip() { clearTimeout(docTimer); if (docTip && docTip.parentNode) docTip.parentNode.removeChild(docTip); docTip = null; docKey = ''; }
+function showDocAt(x, y) {
+  if (!cm || !project) return hideDocTip();
+  var pos = cm.coordsChar({ left: x, top: y }, 'window');
+  var text = cm.getLine(pos.line) || '', W = /[\w$]/, ch = pos.ch;
+  if (!W.test(text.charAt(ch)) && W.test(text.charAt(ch - 1))) ch--;
+  if (!W.test(text.charAt(ch))) return hideDocTip();
+  var s = ch, en = ch;
+  while (s > 0 && W.test(text.charAt(s - 1))) s--;
+  while (en < text.length && W.test(text.charAt(en))) en++;
+  var a = cm.charCoords({ line: pos.line, ch: s }, 'window'), b = cm.charCoords({ line: pos.line, ch: en }, 'window');
+  if (x < a.left - 2 || x > b.left + 2 || y < a.top || y > a.bottom) return hideDocTip();
+  var word = text.slice(s, en);
+  if (/^\d/.test(word)) return hideDocTip();
+  var tok = cm.getTokenAt({ line: pos.line, ch: s + 1 });
+  if (tok && /string|comment/.test(tok.type || '')) return hideDocTip();
+  var chain = [word], p = s;
+  while (text.charAt(p - 1) === '.') {
+    var q = p - 1, r = q;
+    while (r > 0 && W.test(text.charAt(r - 1))) r--;
+    if (r === q) break;
+    chain.unshift(text.slice(r, q)); p = r;
+  }
+  var hit = lookupDoc(chain);
+  if (!hit) return hideDocTip();
+  var key = pos.line + ':' + s;
+  if (key === docKey && docTip) return;
+  hideDocTip(); docKey = key;
+  docTip = document.createElement('div'); docTip.className = 'doc-tip'; docTip.innerHTML = docHtml(hit);
+  document.body.appendChild(docTip);
+  var w = docTip.offsetWidth, h = docTip.offsetHeight;
+  var left = Math.max(8, Math.min(a.left - 8, window.innerWidth - w - 8));
+  var top = a.bottom + 6; if (top + h > window.innerHeight - 8) top = Math.max(8, a.top - h - 6);
+  docTip.style.left = left + 'px'; docTip.style.top = top + 'px';
+}
+function initDocHover() {
+  var wrap = cm.getWrapperElement();
+  wrap.addEventListener('mousemove', function (e) {
+    if (e.target.closest && e.target.closest('.CodeMirror-lint-mark-error,.CodeMirror-lint-marker-error,.CodeMirror-gutters')) return hideDocTip();
+    clearTimeout(docTimer);
+    var x = e.clientX, y = e.clientY;
+    docTimer = setTimeout(function () { showDocAt(x, y); }, 250);
+  });
+  wrap.addEventListener('mouseleave', hideDocTip);
+  cm.on('keydown', hideDocTip); cm.on('scroll', hideDocTip); cm.on('mousedown', hideDocTip); cm.on('swapDoc', hideDocTip);
+}
+
+// ---------------------------------------------------------------- hide/show files and console
+var hiddenErrors = 0;
+function applyPanels() {
+  $('#ide').classList.toggle('files-hidden', !!settings.hideFiles);
+  $('#filesToggle').textContent = settings.hideFiles ? '»' : '«';
+  $('#filesToggle').title = settings.hideFiles ? 'Show files' : 'Hide files';
+  $('#filesToggle').setAttribute('aria-expanded', String(!settings.hideFiles));
+  var out = $('.output'); out.classList.toggle('console-hidden', !!settings.hideConsole);
+  if (!settings.hideConsole) hiddenErrors = 0;
+  var b = $('#consoleToggle');
+  b.textContent = settings.hideConsole ? (hiddenErrors ? 'Show (' + hiddenErrors + ' error' + (hiddenErrors > 1 ? 's' : '') + ')' : 'Show') : 'Hide';
+  b.classList.toggle('alert', !!(settings.hideConsole && hiddenErrors));
+  b.setAttribute('aria-expanded', String(!settings.hideConsole));
+  if (cm) setTimeout(function () { cm.refresh(); }, 0);
+}
+function setConsoleHidden(on) { settings.hideConsole = on; applyPanels(); saveSettings(); }
+$('#filesToggle').onclick = function () { settings.hideFiles = !settings.hideFiles; applyPanels(); saveSettings(); };
+$('#consoleToggle').onclick = function () { setConsoleHidden(!settings.hideConsole); };
+
 // ---------------------------------------------------------------- libraries dialog
 function renderLibsOn() {
   var on = LIBS.filter(function (l) { return project.libs.indexOf(l.id) >= 0; });
@@ -1036,6 +1177,7 @@ $('#libsBtn').onclick = function () {
       cb.closest('.lib').classList.toggle('on', cb.checked);
       markDirty(); renderLibsOn();
       if (cb.checked) loadLib(id).catch(function () {});
+      if (cb.checked && id === 'p5') loadP5Docs();
     };
   });
 };
@@ -1215,7 +1357,9 @@ $('#accountBtn').onclick = function () {
 
 // ---------------------------------------------------------------- boot
 initEditor();
+initDocHover();
 applyTheme();
+applyPanels();
 detectServer().then(function (h) {
   server = h;
   if (!server) { token = null; me = null; }

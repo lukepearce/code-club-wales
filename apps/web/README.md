@@ -14,6 +14,10 @@ Underlines with hover messages, and friendly console messages before a run:
 - `acorn` for other JavaScript syntax errors
 - Skulpt's compiler for Python, with line-based explanations for missing colons and indentation
 
+## Hover help
+
+Point at a function or variable to see what it does and what it takes. p5.js help is built from p5's own reference (`vendor/docs/p5.json`, made by `tools/build-p5-docs.py`); JavaScript, Python/turtle, three.js, Matter.js, confetti and anime.js help is hand-written in kid-friendly words in `docs.js`. Library help only shows when that library is switched on.
+
 ## Vendored versions
 
 | File | Package |

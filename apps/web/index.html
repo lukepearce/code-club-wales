@@ -54,8 +54,9 @@
 <main id="ide" class="ide" hidden>
   <aside class="files">
     <div class="files-head">
-      <span>Files</span>
-      <span>
+      <button class="icon" id="filesToggle" title="Hide files" aria-controls="fileList">«</button>
+      <span class="files-title">Files</span>
+      <span class="files-tools">
         <button class="icon" id="newFileBtn" title="New file">+</button>
         <label class="icon" title="Add an image" id="uploadLabel">
           <svg viewBox="0 0 16 16"><path d="M2 3h12v10H2zM3 12l3.5-4 2.5 3 2-2 2 3z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
@@ -83,12 +84,12 @@
       </span>
     </div>
     <div class="stage" id="stage">
-      <div class="stage-empty" id="stageEmpty">Press <b>Run</b> to see your code go.</div>
+      <div class="stage-empty" id="stageEmpty"><span>Press <b>Run</b> to see your code go.</span></div>
     </div>
     <div class="console">
       <div class="out-head">
         <span>Console</span>
-        <span class="out-tools"><button class="icon wide" id="clearBtn">Clear</button></span>
+        <span class="out-tools"><button class="icon wide" id="clearBtn">Clear</button><button class="icon wide" id="consoleToggle" aria-controls="log">Hide</button></span>
       </div>
       <div class="log" id="log" role="log" aria-live="polite"></div>
       <form class="repl" id="repl" autocomplete="off">
@@ -131,6 +132,7 @@
 <script src="vendor/acorn.min.js"></script>
 <!-- No accounts on this deploy yet: projects save in the browser and can be exported. -->
 <script>window.SPARK_SERVER = false;</script>
+<script src="docs.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
